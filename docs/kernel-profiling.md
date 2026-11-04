@@ -1,5 +1,11 @@
 # Kernel profiling
 
+This page preserves the initial setup and earlier inlined-hash measurements.
+For the currently promoted separate-hash kernel, use the
+[2026-11-04 profile and source attribution](promoted-kernel-profile-2026-11-04.md).
+The local profiler now resides under `.local-tools/nsight-compute/`; the old
+temporary path below may no longer exist.
+
 The current production binary is the generic-square, four-batch, 96-register
 build. The first basic counter profile has been collected; no additional
 optimization has been selected from it yet.
@@ -89,15 +95,16 @@ The optional PC-sampling count was absent, so the report's missing-guidance
 warning does not invalidate the available aggregate warp-state counters, but
 we cannot attribute the waits to individual source lines.
 
-The next recommended isolated experiment is a fused, 16-word rolling SHA-256
+The next recommended isolated experiment at that point was a fused, 16-word rolling SHA-256
 schedule. The current implementation expands all 64 schedule words before
 running compression rounds. Fusing expansion with compression may reduce live
 temporaries or improve instruction scheduling. Compare emitted code and actual
 whole-kernel speed; no improvement is established by this profile, and it does
 not prove SHA-256 dominates curve arithmetic. Keep the selected production
 binary until independent correctness checks and repeated thermal-controlled
-benchmarks favor a candidate. No source or production binary was changed for
-this analysis.
+benchmarks favor a candidate. Those SHA variants were subsequently tested and
+rejected; the separate hash function was promoted. These paragraphs describe
+the earlier analysis, not a recommendation to repeat the losing implementations.
 
 ## Running another measurement
 

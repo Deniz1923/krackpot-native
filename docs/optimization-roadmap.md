@@ -1,0 +1,79 @@
+# Optimization roadmap after the 2026-11-04 promotion
+
+Baseline: the measured separate-device-hash implementation, cap96, H128/G4,
+block64, generic squaring. It won all four baseline confirmation pairs with
+median gain8.76% and all four direct pairs against compiler-selected registers
+with median gain6.10%. See [measurements](optimization-results-2026-11-04.md).
+All proposals below are hypotheses or engineering improvements, not promised
+speedups. The user authorized documenting the entire list and executing item1.
+Items2–21 remain deferred until requested.
+
+| # | Proposal | Purpose and decision gate |
+| --- | --- | --- |
+| 1 | Profile the promoted kernel | Completed: [fresh aggregate, opcode and inline-callsite findings](promoted-kernel-profile-2026-11-04.md). Production-equivalent diagnostic code, four successful captures, peak70°C, no production/checkpoint changes. |
+| 2 | Temperature control for normal searches | Adaptive gaps/dispatch length, AC handling, telemetry-failure stop and graceful checkpointing. Experiment guards do not currently protect normal searches. |
+| 3 | Sustainable throughput measurements | Measure keys searched under a controlled thermal limit, beyond two-second peaks. Do not change hardware clock, fan or power settings. |
+| 4 | Reproducible optimized build preset | Recreate the promoted configuration from a fresh checkout without relying on an ignored CMake cache. Keep an explicit baseline configuration. |
+| 5 | Benchmark confidence and efficiency | More balanced pairs for close outcomes; report clock/power variation and uncertainty. Reuse correctness results only for identical executable/vector identities and a compatible environment. |
+| 6 | Broader independent math tests | Add arbitrary multiplication-pair, reduction and curve-operation oracles before substantial arithmetic rewrites. Existing vectors emphasize squares, inverses, hashes and selected keys. |
+| 7 | Full-batch and partial-tail specialization | Remove unnecessary boundary checks from complete batches while retaining exact clipping at range/exclusion boundaries. Require independent no-overrun and checkpoint tests. |
+| 8 | Finer function boundaries | Try selected SHA, RIPEMD, inversion and point-setup inlining boundaries. Inspect actual generated code, register/stack use and measured throughput. |
+| 9 | Retune geometry around the winner | Test selected register/batch/block alternatives with the separate hash function. Avoid an exhaustive grid and do not mistake earlier old-hash tests for measurements of every interaction. |
+| 10 | Share paired point-calculation work | Inspect whether P+iG / P−iG common calculations survive compiler optimization; remove only demonstrated duplication. Batch inversion is already shared. |
+| 11 | Targeted integer intrinsics/PTX | Inspect carry, multiply, rotate and byte-swap instructions. Prototype replacements only where emitted code presents a specific opportunity. Full independent correctness gate. |
+| 12 | Modular-reduction scheduling | Compare alternative carry propagation and folding schedules with big-integer oracles. No weakening of canonical field reduction. |
+| 13 | Inversion temporary lifetimes | Rearrange the existing addition chain to reduce live storage/dependency cost. Verify the exponent and every arithmetic result independently. |
+| 14 | Windowed thread-point initialization | Precompute larger steps to replace some per-thread bit-by-bit mixed additions. Account for table construction and real end-to-end cost. |
+| 15 | Table placement and alias information | Test constant/read-only tables and justified restricted pointers. Measure address/load instruction and register costs; old profiles do not show DRAM saturation. |
+| 16 | Dispatch size/alignment | Try sizes that fill execution waves more evenly while preserving exact eligible bounds, short dispatches and responsiveness. Never round work past an exclusion or range end. |
+| 17 | Reuse point state across dispatches | Bounded ephemeral cache within contiguous work; invalidate it for changed positions, geometry or device state. Ordinary saved key positions must still reconstruct everything after restart. |
+| 18 | Separate curve and hash kernels | Smaller code/register footprints versus added global-memory traffic. Prototype bounded tiles, not enormous per-dispatch buffers. |
+| 19 | Cooperative arithmetic/inversion | Research warp-cooperative alternatives. Fewer scalar operations do not automatically mean fewer SIMD instructions; synchronization and underused lanes can lose performance. |
+| 20 | Durable private solution-file saving | Checked writes, private permissions, atomic replacement, file/directory fsync and failure reporting. Retain recoverable search progress if output fails. |
+| 21 | Previous-good checkpoint generation | Recover from a corrupt newest file using a validated older generation. Preserve policy/seed identity and make any replay explicit. No silent restart from zero. |
+
+## Measurements already completed
+
+Do not blindly repeat the losing implementations: fully unrolled rolling SHA,
+chunked rolling SHA, RIPEMD unroll4, compact multiplication, block128 and the
+tested register alternatives were measured. Cap80 and cap128 were inconsistent;
+cap112 and compact multiplication were slower. Compiler-selected registers won
+against the old baseline but lost directly to the promoted separate hash.
+Their combination also lost directly to separate hash alone. A first symmetric
+Comba square was correct but slower; its source option remains off.
+
+The CPU checkpoint audit found and fixed completed-dispatch loss on graceful
+stop and checkpoint symlink aliases. It exercised600 randomized cases,
+266,799 simulated batches and26,230 save/crash restarts. A later independent
+linear-span CPU emulator caught and fixed the block128 self-test's hardcoded
+67-key expectation. These are regression infrastructure, not performance gains.
+
+## Item1 execution plan
+
+1. Restore a verified Nsight CLI locally; keep downloads/binaries outside Git.
+2. Record all promoted build flags and binary identity. Build an isolated
+   optimized `-lineinfo` diagnostic variant; compare GPU instructions/resources
+   and constants with production before attributing its results to production.
+3. Use single synthetic known-key dispatches in private working directories,
+   verified AC power, cooldown<=55°C and device-clamped cutoff<=85°C. Monitor
+   the profiler's entire process group and competing CUDA clients.
+4. Collect focused aggregate counters and source attribution separately to
+   limit replay/patching overhead. Investigate hardware-counter permissions
+   without changing driver configuration. Never interpret instrumented runtime
+   as normal search speed.
+5. Export readable evidence and summarize source hot spots, instruction mix,
+   stalls, confidence/limitations and the next justified experiment. Preserve
+   all raw reports locally. If access is blocked, identify the exact missing
+   permission and finish every independently available measurement.
+6. Run relevant CPU checks, verify production/checkpoint preservation, review
+   tooling changes and commit documentation/results. Do not implement later
+   optimization ideas during profiling.
+
+Reference methodology: [NVIDIA profiling guide](https://docs.nvidia.com/nsight-compute/ProfilingGuide/)
+and [CUDA best practices](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html).
+
+Item1 outcome: integer computation remains the leading focus. Independent
+instruction attribution found about47% field arithmetic and50.5% hashes;
+broader math oracles followed by targeted carry/reduction and hash scheduling
+are better supported than a broad memory rewrite. The fresh report explains
+why instruction counts, stall samples and runtime are different quantities.

@@ -57,7 +57,10 @@ def power_state():
 
 def build_configuration(binary):
     cache=binary.parent/'CMakeCache.txt'
-    wanted={'KRACKPOT_MAX_REGISTERS','KRACKPOT_BATCH_HALF','KRACKPOT_BATCHES_PER_THREAD','CMAKE_CUDA_ARCHITECTURES','KRACKPOT_SPECIALIZED_SQUARE'}
+    wanted={'KRACKPOT_MAX_REGISTERS','KRACKPOT_BATCH_HALF','KRACKPOT_BATCHES_PER_THREAD',
+            'CMAKE_CUDA_ARCHITECTURES','KRACKPOT_SPECIALIZED_SQUARE','KRACKPOT_HASH_NOINLINE',
+            'KRACKPOT_SHA_VARIANT','KRACKPOT_RIPEMD_UNROLL','KRACKPOT_MUL_COMPACT',
+            'KRACKPOT_BLOCK_SIZE','CMAKE_CUDA_FLAGS','CMAKE_BUILD_TYPE'}
     result={}
     for line in cache.read_text().splitlines():
         if ':' in line and '=' in line:

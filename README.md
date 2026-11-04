@@ -56,3 +56,5 @@ See [kernel profiling](docs/kernel-profiling.md) for the bounded Nsight Compute 
 The [prepared optimization suite](docs/optimization-suite.md) builds candidates on CPU and compares them later on AC power: `./run-optimization-tests.sh`.
 
 The [checkpoint audit](docs/checkpoint-audit.md) records CPU crash/recovery tests and fixes for graceful-stop commits and checkpoint aliases.
+
+The [optimization roadmap](docs/optimization-roadmap.md) preserves the full next-experiment shortlist; item1 is complete in the [promoted-kernel profile](docs/promoted-kernel-profile-2026-11-04.md).

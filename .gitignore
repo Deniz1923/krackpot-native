@@ -30,3 +30,4 @@ __pycache__/
 /archive/previous-runs/
 /archive/kangaroo-fork/tests/*.bin
 /archive/kangaroo-notes/test_real.puzzle
+/.local-tools/
