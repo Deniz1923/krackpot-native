@@ -1,0 +1,169 @@
+"""CPU-only suite-control regressions; never query or initialize CUDA."""
+import importlib.util
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'tools'))
+
+def module():
+    import optimization_suite
+    return optimization_suite
+
+class SuiteTests(unittest.TestCase):
+    def test_full_workflow_and_rejected_action_resume_use_only_cpu_fakes(self):
+        m=module()
+        for fail_postcheck,combine in ((False,False),(True,False),(False,True)):
+            with self.subTest(fail_postcheck=fail_postcheck,combine=combine),tempfile.TemporaryDirectory() as d:
+                root=Path(d);prepared=root/'runs/optimization-suite/prepared.json'
+                prepared.parent.mkdir(parents=True)
+                configs={}
+                def make_artifacts(name):
+                    folder=root/name;folder.mkdir();artifacts={}
+                    for kind in ('solver','hash','arithmetic'):
+                        p=folder/kind;p.write_bytes(b'CPU fake')
+                        artifacts[kind]=dict(path=str(p),sha256=m.file_hash(p))
+                    return artifacts
+                items=[('baseline','0'),('fast','1'),('slow','2')]+([('fast2','0')] if combine else [])
+                for name,variant in items:
+                    configs[name]=dict(name=name,flags=m.DEFAULTS|{'KRACKPOT_SHA_VARIANT':variant},artifacts=make_artifacts(name))
+                if combine:configs['fast2']['flags']['KRACKPOT_HASH_NOINLINE']='ON'
+                vector=root/'vectors';vector.write_bytes(b'CPU fake vectors')
+                data=dict(source_sha256=m.source_fingerprint(root),configurations=configs,
+                          vectors={kind:dict(path=str(vector),sha256=m.file_hash(vector),count=2) for kind in ('hash','arithmetic')})
+                prepared.write_text(json.dumps(data));calls=[];idle_calls=0;failed=False
+                def idle():
+                    nonlocal idle_calls,failed
+                    idle_calls+=1
+                    if fail_postcheck and idle_calls==4:
+                        failed=True;raise ValueError('competing CUDA at final validation')
+                def fake_run(command,cwd,limit,**kwargs):
+                    calls.append(command)
+                    p=Path(command[0]);name=p.parent.name
+                    if p.name=='hash':output='GPU hash vectors: 2 matched'
+                    elif p.name=='arithmetic':output='GPU arithmetic: 2 matched'
+                    elif '--selftest' in command:output='GPU pipeline selftest: all tests passed'
+                    elif '--shuffle' in command:
+                        state=Path(cwd)/'search-progress.dat'
+                        old=state.read_text().splitlines() if state.exists() else ['KRACKPOT_PROGRESS_V3','0','0','0','0','seed','32','0','0']
+                        output=f'saved permutation position {int(old[7],16)}, offset {int(old[8],16)}\nSearch stopped. Total checked this session: 1028 keys'
+                        old[8]=format(int(old[8],16)+1028,'x');state.write_text('\n'.join(old)+'\n')
+                    else:
+                        speed={'baseline':100,'fast':105,'slow':98,'fast2':104,'combined':112}[name]
+                        output=f'Synthetic benchmark: 1 batches, 2.000 seconds, {speed}.00 Mkeys/s wall'
+                    return dict(output=output,samples=[{'temperature':55}],peak_c=55)
+                def fake_build(config):
+                    self.assertEqual(config['flags']['KRACKPOT_SHA_VARIANT'],'1')
+                    self.assertEqual(config['flags']['KRACKPOT_HASH_NOINLINE'],'ON')
+                    return config|dict(artifacts=make_artifacts('combined'))
+                with contextlib.ExitStack() as stack,contextlib.redirect_stdout(io.StringIO()):
+                    for name,value in (('ROOT',root),('PREPARED',prepared),('require_ac',lambda:{'AC':True}),
+                                       ('require_idle',idle),('ac_sensor',lambda:lambda:{'temperature':55}),
+                                       ('cool_down',lambda *a,**k:{'temperature':55}),('guarded_run',fake_run),
+                                       ('build_candidate',fake_build)):
+                        stack.enter_context(patch.object(m,name,value))
+                    stack.enter_context(patch.object(m.subprocess,'run',return_value=subprocess.CompletedProcess([],0,'GPU Target Temperature : 87 C','')))
+                    if fail_postcheck:
+                        with self.assertRaisesRegex(ValueError,'final validation'):m.run_suite()
+                        report_path=next(prepared.parent.glob('run-*/report.json'))
+                        partial=json.loads(report_path.read_text())
+                        self.assertEqual(partial['actions'],{},'rejected measurement must not be reused')
+                        self.assertTrue(failed)
+                        m.run_suite(report_path)
+                        self.assertEqual(sum(Path(c[0]).parent.name=='baseline' and Path(c[0]).name=='hash' for c in calls),2)
+                    else:
+                        m.run_suite();report_path=next(prepared.parent.glob('run-*/report.json'))
+                    report=json.loads(report_path.read_text())
+                    self.assertTrue(report['complete'])
+                    expected=['fast','fast2','combined'] if combine else ['fast']
+                    self.assertEqual(report['measured_winners'],expected)
+                    for name in expected:self.assertEqual(len(report['resume_verified'][name]),3)
+                    self.assertNotIn('slow',report['confirmation'])
+
+    def test_compute_guard_allows_own_pid_and_rejects_other_clients(self):
+        m=module()
+        m.verify_compute_ownership(123,rows='123, 30')
+        with self.assertRaisesRegex(ValueError,'competing CUDA'):
+            m.verify_compute_ownership(123,rows='123, 30\n456, 64')
+        with self.assertRaises(ValueError):m.verify_compute_ownership(123,rows='invalid')
+
+    def test_compute_guard_failure_stops_owned_cpu_child(self):
+        from tune_kernel import guarded_run
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);marker=root/'child.pid'
+            code=f'import os,time; open({str(marker)!r},"w").write(str(os.getpid())); time.sleep(30)'
+            def check(pid):
+                if marker.exists():
+                    self.assertEqual(pid,int(marker.read_text()))
+                    raise ValueError('competing CUDA client')
+            with self.assertRaisesRegex(ValueError,'competing CUDA'):
+                guarded_run([sys.executable,'-c',code],root,85,sensor=lambda:{'temperature':55},
+                            process_check=check,process_group=True)
+            with self.assertRaises(ProcessLookupError):os.kill(int(marker.read_text()),0)
+
+    def test_ac_requires_positive_external_power_reading(self):
+        m=module()
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);adapter=root/'AC';adapter.mkdir()
+            (adapter/'type').write_text('Mains')
+            for value in ('0','N/A',''):
+                (adapter/'online').write_text(value)
+                with self.subTest(value=value),self.assertRaises(ValueError):m.require_ac(root)
+            (adapter/'online').write_text('1')
+            self.assertTrue(m.require_ac(root)['AC'])
+            (adapter/'type').write_text('Battery')
+            with self.assertRaises(ValueError):m.require_ac(root)
+
+    def test_unplugging_stops_a_running_cpu_child(self):
+        m=module()
+        from tune_kernel import guarded_run
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);adapter=root/'AC';adapter.mkdir()
+            (adapter/'type').write_text('Mains');online=adapter/'online';online.write_text('1')
+            marker=root/'child.pid'
+            code=f'import os,time; open({str(marker)!r},"w").write(str(os.getpid())); open({str(online)!r},"w").write("0"); time.sleep(30)'
+            with self.assertRaisesRegex(ValueError,'AC power'):
+                guarded_run([sys.executable,'-c',code],root,85,
+                            sensor=m.ac_sensor(root,lambda:{'temperature':55}),process_group=True)
+            with self.assertRaises(ProcessLookupError):os.kill(int(marker.read_text()),0)
+
+    def test_plan_needs_no_external_commands(self):
+        result=subprocess.run([sys.executable,str(ROOT/'tools/optimization_suite.py'),'--plan'],
+                              env={'PATH':''},capture_output=True,text=True,timeout=5)
+        self.assertEqual(result.returncode,0,result.stderr)
+        data=json.loads(result.stdout)
+        self.assertEqual(len(data['candidates']),11)
+        self.assertEqual(len({x['name'] for x in data['candidates']}),11)
+
+    def test_pair_decision_requires_consistent_gain(self):
+        m=module()
+        def rows(rates):
+            names=('baseline','candidate','candidate','baseline','baseline','candidate','candidate','baseline')
+            return [dict(name=n,mkeys_per_second=r) for n,r in zip(names,rates)]
+        summary=m.summarize_pairs(rows([100,104,104,100,100,104,104,100]),'baseline','candidate')
+        self.assertTrue(summary['qualifies'])
+        self.assertFalse(m.summarize_pairs(rows([100,110,99,100,100,110,110,100]),'baseline','candidate')['qualifies'])
+        with self.assertRaises(ValueError):m.summarize_pairs(rows([100,104]),'baseline','candidate')
+
+    def test_changed_source_or_binary_invalidates_preparation(self):
+        m=module()
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);(root/'src').mkdir();source=root/'src/a.c';source.write_text('original')
+            binary=root/'binary';binary.write_bytes(b'prepared')
+            data=dict(source_sha256=m.source_fingerprint(root),configurations={'baseline':{
+                'artifacts':{'binary':{'path':str(binary),'sha256':m.file_hash(binary)}}}})
+            m.validate_manifest(root,data)
+            source.write_text('changed')
+            with self.assertRaisesRegex(ValueError,'source'):m.validate_manifest(root,data)
+            source.write_text('original');binary.write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError,'artifact'):m.validate_manifest(root,data)
+
+if __name__=='__main__':unittest.main()

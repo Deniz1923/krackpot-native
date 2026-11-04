@@ -1,0 +1,311 @@
+#ifndef UINT256_DEVICE_H
+#define UINT256_DEVICE_H
+
+#include "uint256.h"
+
+/*
+ * Device-side 256-bit arithmetic modulo the secp256k1 field prime
+ *   p = 2^256 - 2^32 - 977 = 0xFFFFFFFF...FFFFFFFEFFFFFC2F.
+ *
+ * Limbs are little-endian 32-bit words. Products are formed as 512-bit
+ * values and reduced with the pseudo-Mersenne identity
+ *   2^256 = 2^32 + 977 (mod p).
+ */
+
+static __device__ __forceinline__ uint256_t p256_value(void) {
+    uint256_t p = {{
+        0xFFFFFC2F, 0xFFFFFFFE, 0xFFFFFFFF, 0xFFFFFFFF,
+        0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF
+    }};
+    return p;
+}
+
+static __device__ __forceinline__ uint32_t u256_is_zero(const uint256_t *a) {
+    return (a->limbs[0] | a->limbs[1] | a->limbs[2] | a->limbs[3] |
+            a->limbs[4] | a->limbs[5] | a->limbs[6] | a->limbs[7]) == 0;
+}
+
+static __device__ __forceinline__ uint32_t u256_eq(const uint256_t *a, const uint256_t *b) {
+    return ((a->limbs[0] ^ b->limbs[0]) | (a->limbs[1] ^ b->limbs[1]) |
+            (a->limbs[2] ^ b->limbs[2]) | (a->limbs[3] ^ b->limbs[3]) |
+            (a->limbs[4] ^ b->limbs[4]) | (a->limbs[5] ^ b->limbs[5]) |
+            (a->limbs[6] ^ b->limbs[6]) | (a->limbs[7] ^ b->limbs[7])) == 0;
+}
+
+static __device__ __forceinline__ uint32_t u256_geq(const uint256_t *a, const uint256_t *b) {
+    for (int i = 7; i >= 0; i--) {
+        if (a->limbs[i] != b->limbs[i])
+            return a->limbs[i] > b->limbs[i];
+    }
+    return 1;
+}
+
+static __device__ __forceinline__ void u256_add_raw(const uint256_t *a, const uint256_t *b,
+                                             uint256_t *r, uint32_t *carry) {
+    uint64_t c = 0;
+    #pragma unroll
+    for (int i = 0; i < 8; i++) {
+        uint64_t s = (uint64_t)a->limbs[i] + b->limbs[i] + c;
+        r->limbs[i] = (uint32_t)s;
+        c = s >> 32;
+    }
+    *carry = (uint32_t)c;
+}
+
+static __device__ __forceinline__ void u256_sub_raw(const uint256_t *a, const uint256_t *b,
+                                             uint256_t *r, uint32_t *borrow) {
+    uint64_t b_w = 0;
+    #pragma unroll
+    for (int i = 0; i < 8; i++) {
+        uint64_t s = (uint64_t)a->limbs[i] - b->limbs[i] - b_w;
+        r->limbs[i] = (uint32_t)s;
+        b_w = (s >> 63) & 1;
+    }
+    *borrow = (uint32_t)b_w;
+}
+
+static __device__ __forceinline__ void fp_add(const uint256_t *a, const uint256_t *b, uint256_t *r) {
+    uint256_t p = p256_value();
+    uint256_t s;
+    uint32_t carry;
+    u256_add_raw(a, b, &s, &carry);
+    if (carry || u256_geq(&s, &p)) {
+        uint32_t borrow;
+        u256_sub_raw(&s, &p, r, &borrow);
+    } else {
+        *r = s;
+    }
+}
+
+static __device__ __forceinline__ void fp_sub(const uint256_t *a, const uint256_t *b, uint256_t *r) {
+    uint256_t p = p256_value();
+    uint256_t s;
+    uint32_t borrow;
+    u256_sub_raw(a, b, &s, &borrow);
+    if (borrow) {
+        uint32_t carry;
+        u256_add_raw(&s, &p, r, &carry);
+    } else {
+        *r = s;
+    }
+}
+
+static __device__ __forceinline__ void fp_neg(const uint256_t *a, uint256_t *r) {
+    if (u256_is_zero(a)) {
+        *r = *a;
+        return;
+    }
+    uint256_t p = p256_value();
+    uint32_t borrow;
+    u256_sub_raw(&p, a, r, &borrow);
+}
+
+static __device__ __forceinline__ uint64_t mul32(uint32_t a, uint32_t b) {
+    return (uint64_t)a * b;
+}
+
+/* 256x256 -> 512-bit product. */
+static __device__ void u256_mul(const uint256_t *a, const uint256_t *b, uint32_t r[16]) {
+    #pragma unroll
+    for (int i = 0; i < 16; i++) r[i] = 0;
+
+    #if KRACKPOT_MUL_COMPACT
+    #pragma unroll 1
+    #endif
+    for (int i = 0; i < 8; i++) {
+        uint64_t carry = 0;
+        #if KRACKPOT_MUL_COMPACT
+        #pragma unroll 1
+        #endif
+        for (int j = 0; j < 8; j++) {
+            uint64_t sum = (uint64_t)a->limbs[i] * b->limbs[j] +
+                           r[i + j] + carry;
+            r[i + j] = (uint32_t)sum;
+            carry = sum >> 32;
+        }
+        r[i + 8] = (uint32_t)carry;
+    }
+}
+
+/* Symmetric Comba square: 8 diagonal and 28 distinct cross-products.
+ * acc_hi:acc_lo is a 96-bit column accumulator. Doubling a cross-product
+ * needs its 65th bit; adding it can also carry out of acc_lo. Each column
+ * contains at most eight full products, so the accumulator cannot overflow.
+ * The separate 512-bit output must not alias the input. */
+static __device__ __forceinline__ void u256_square(const uint256_t *a,uint32_t r[16]) {
+    uint64_t acc_lo=0;
+    uint32_t acc_hi=0;
+    #pragma unroll
+    for(int column=0;column<15;column++){
+        #pragma unroll
+        for(int i=0;i<8;i++){
+            int j=column-i;
+            if(j>=i && j<8){
+                uint64_t product=(uint64_t)a->limbs[i]*a->limbs[j];
+                uint32_t high=0;
+                if(i!=j){high=(uint32_t)(product>>63);product<<=1;}
+                uint64_t previous=acc_lo;
+                acc_lo+=product;
+                acc_hi+=high+(acc_lo<previous);
+            }
+        }
+        r[column]=(uint32_t)acc_lo;
+        acc_lo=(acc_lo>>32)|((uint64_t)acc_hi<<32);
+        acc_hi=0;
+    }
+    r[15]=(uint32_t)acc_lo;
+}
+
+/* Reduce a 512-bit value modulo p using 2^256 = 2^32 + 977. */
+static __device__ void mod_p(const uint32_t a[16], uint256_t *out) {
+    const uint32_t C = 977u;
+    uint32_t r[8];
+    uint32_t r8, r9;
+
+    #pragma unroll
+    for (int i = 0; i < 8; i++) r[i] = a[i];
+
+    /* Fold 1a: r += hi * 977. */
+    {
+        uint64_t carry = 0;
+        for (int i = 0; i < 8; i++) {
+            uint64_t prod = (uint64_t)a[i + 8] * C;
+            uint64_t s = (uint64_t)r[i] + (prod & 0xFFFFFFFFu) + carry;
+            r[i] = (uint32_t)s;
+            carry = (prod >> 32) + (s >> 32);
+        }
+        r8 = (uint32_t)carry;
+    }
+
+    /* Fold 1b: r += hi << 32. */
+    {
+        uint64_t carry = 0;
+        for (int i = 0; i < 7; i++) {
+            uint64_t s = (uint64_t)r[i + 1] + a[i + 8] + carry;
+            r[i + 1] = (uint32_t)s;
+            carry = s >> 32;
+        }
+        uint64_t s = (uint64_t)r8 + a[15] + carry;
+        r8 = (uint32_t)s;
+        r9 = (uint32_t)(s >> 32);
+    }
+
+    /* Fold 2: e = r8 + r9*2^32; r += e*977 + e*2^32. */
+    {
+        uint64_t p977 = (uint64_t)r8 * C;
+        uint32_t t0 = (uint32_t)p977;
+        uint32_t u1 = (uint32_t)(p977 >> 32) + r8;
+        uint32_t uc = (u1 < (uint32_t)(p977 >> 32)) ? 1u : 0u;
+        uint32_t t1 = u1 + r9 * C;
+        uint32_t tc = (t1 < u1) ? 1u : 0u;
+        uint32_t t2 = r9 + uc + tc;
+
+        uint64_t c = 0;
+        c += (uint64_t)r[0] + t0; r[0] = (uint32_t)c; c >>= 32;
+        c += (uint64_t)r[1] + t1; r[1] = (uint32_t)c; c >>= 32;
+        c += (uint64_t)r[2] + t2; r[2] = (uint32_t)c; c >>= 32;
+        c += r[3]; r[3] = (uint32_t)c; c >>= 32;
+        c += r[4]; r[4] = (uint32_t)c; c >>= 32;
+        c += r[5]; r[5] = (uint32_t)c; c >>= 32;
+        c += r[6]; r[6] = (uint32_t)c; c >>= 32;
+        c += r[7]; r[7] = (uint32_t)c; c >>= 32;
+        uint32_t c3 = (uint32_t)c;
+
+        /* Fold 3. */
+        uint64_t p3 = (uint64_t)c3 * C;
+        t0 = (uint32_t)p3;
+        t1 = (uint32_t)(p3 >> 32) + c3;
+        t2 = 0;
+        c = 0;
+        c += (uint64_t)r[0] + t0; r[0] = (uint32_t)c; c >>= 32;
+        c += (uint64_t)r[1] + t1; r[1] = (uint32_t)c; c >>= 32;
+        c += (uint64_t)r[2] + t2; r[2] = (uint32_t)c; c >>= 32;
+        c += r[3]; r[3] = (uint32_t)c; c >>= 32;
+        c += r[4]; r[4] = (uint32_t)c; c >>= 32;
+        c += r[5]; r[5] = (uint32_t)c; c >>= 32;
+        c += r[6]; r[6] = (uint32_t)c; c >>= 32;
+        c += r[7]; r[7] = (uint32_t)c; c >>= 32;
+        uint32_t c4 = (uint32_t)c;
+
+        /* Fold 4: carry is provably zero after this. */
+        p3 = (uint64_t)c4 * C;
+        t0 = (uint32_t)p3;
+        t1 = (uint32_t)(p3 >> 32) + c4;
+        c = 0;
+        c += (uint64_t)r[0] + t0; r[0] = (uint32_t)c; c >>= 32;
+        c += (uint64_t)r[1] + t1; r[1] = (uint32_t)c; c >>= 32;
+        c += r[2]; r[2] = (uint32_t)c; c >>= 32;
+        c += r[3]; r[3] = (uint32_t)c; c >>= 32;
+        c += r[4]; r[4] = (uint32_t)c; c >>= 32;
+        c += r[5]; r[5] = (uint32_t)c; c >>= 32;
+        c += r[6]; r[6] = (uint32_t)c; c >>= 32;
+        c += r[7]; r[7] = (uint32_t)c; c >>= 32;
+    }
+
+    uint256_t rr;
+    #pragma unroll
+    for (int i = 0; i < 8; i++) rr.limbs[i] = r[i];
+
+    uint256_t p = p256_value();
+    if (u256_geq(&rr, &p)) {
+        uint32_t borrow;
+        u256_sub_raw(&rr, &p, out, &borrow);
+    } else {
+        *out = rr;
+    }
+}
+
+static __device__ void fp_mul(const uint256_t *a, const uint256_t *b, uint256_t *r) {
+    uint32_t prod[16];
+    u256_mul(a, b, prod);
+    mod_p(prod, r);
+}
+
+static __device__ __forceinline__ void fp_sqr(const uint256_t *a, uint256_t *r) {
+#if defined(KRACKPOT_SPECIALIZED_SQUARE) && KRACKPOT_SPECIALIZED_SQUARE
+    uint32_t product[16];
+    u256_square(a,product);
+    mod_p(product,r);
+#else
+    fp_mul(a, a, r);
+#endif
+}
+
+static __device__ void fp_sqr_n(uint256_t *a, uint32_t n) {
+    for (uint32_t i = 0; i < n; i++) {
+        fp_sqr(a, a);
+    }
+}
+
+/*
+ * a^(p-2) via the 15-step addition chain used by libsecp256k1's field
+ * inverse.  Verified against p-2 with big-integer arithmetic.
+ */
+static __device__ void fp_inv(const uint256_t *a, uint256_t *r) {
+    static const uint32_t N[15] = {1, 1, 3, 3, 2, 11, 22, 44, 88, 44, 3, 23, 5, 3, 2};
+    static const uint32_t M[15] = {0, 0, 2, 2, 1, 3, 4, 5, 6, 5, 2, 4, 0, 1, 0};
+    static const uint32_t ST[15] = {1, 2, 7, 7, 3, 4, 5, 6, 7, 7, 7, 7, 7, 7, 7};
+
+    uint256_t v[7];
+    v[0] = *a;
+    uint256_t t = *a;
+
+    for (int i = 0; i < 15; i++) {
+        fp_sqr_n(&t, N[i]);
+        fp_mul(&t, &v[M[i]], &t);
+        if (ST[i] < 7) v[ST[i]] = t;
+    }
+    *r = t;
+}
+
+static __device__ __forceinline__ void fp_dbl(const uint256_t *a, uint256_t *r) {
+    fp_add(a, a, r);
+}
+
+static __device__ __forceinline__ void fp_tri(const uint256_t *a, uint256_t *r) {
+    uint256_t t;
+    fp_add(a, a, &t);
+    fp_add(&t, a, r);
+}
+
+#endif /* UINT256_DEVICE_H */

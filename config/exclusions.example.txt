@@ -1,0 +1,6 @@
+# Optional, local Puzzle #71 exclusion policy. This example excludes NOTHING.
+# Add only intervals you deliberately choose to trust.
+# Each non-comment line is two FULL hexadecimal keys, inclusive:
+# HEX_START HEX_END
+# No pool-prefix abbreviations, URLs, JSON, or downloaded executable code.
+# Changing this policy requires a new progress file.

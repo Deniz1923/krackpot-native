@@ -1,0 +1,16 @@
+{
+  "unique_chunks": 2793,
+  "export_rows": 2793,
+  "merged_intervals": 2354,
+  "excluded_keys": 49134975622053888,
+  "coverage_percent": 0.00416189432144165,
+  "metadata_cleared_count": 2794,
+  "metadata_count_matches_export": false,
+  "source_url": "https://p71.site/ranges/puzzle71/cleared-download?duration=ALL",
+  "metadata_url": "https://p71.site/ranges/puzzle71/meta",
+  "retrieved_at_utc": "2026-11-02T07:42:31.031989+00:00",
+  "source_sha256": "008a33962eb3c9c85445b7034cee7b4d045965eb3f796f274d0f527c986552e6",
+  "exclusions_sha256": "8ebccd1d38e12ec9d4abdf0d4653cb3ff37bf7df1cfa11bdd2834694a8eb7403",
+  "trust": "Third-party reported coverage, not proof of exhaustive scanning; incomplete global coverage.",
+  "source_boundary_convention": "One-based IDs; source endHex is exclusive; output endpoints inclusive."
+}

@@ -1,0 +1,201 @@
+#include "search_kernel.h"
+
+#include <cuda_runtime.h>
+
+#include "uint256.h"
+#include "secp256k1.h"
+#include "sha256.h"
+#include "ripemd160.h"
+
+static __device__ __forceinline__ uint32_t bswap32_dev(uint32_t x) {
+    return ((x >> 24) & 0x000000ffu) |
+           ((x >> 8)  & 0x0000ff00u) |
+           ((x << 8)  & 0x00ff0000u) |
+           ((x << 24) & 0xff000000u);
+}
+
+/* The 33-byte compressed pubkey as nine big-endian words (prefix first). */
+static __device__ __forceinline__ void pubkey_to_sha_input(const uint256_t *x,
+                                                           uint32_t prefix,
+                                                           uint32_t w[9]) {
+    w[0] = (prefix << 24) | ((x->limbs[7] >> 8) & 0x00ffffffu);
+    #pragma unroll
+    for (int i = 1; i < 8; i++) {
+        uint32_t hi = (x->limbs[8 - i] & 0xffu) << 24;
+        uint32_t lo24 = (x->limbs[7 - i] >> 8) & 0x00ffffffu;
+        w[i] = hi | lo24;
+    }
+    w[8] = (x->limbs[0] & 0xffu) << 24;
+}
+
+/* HASH160 of the compressed encoding of an affine point. */
+#if KRACKPOT_HASH_NOINLINE
+static __device__ __noinline__ void hash_affine(const uint256_t *x,
+#else
+static __device__ __forceinline__ void hash_affine(const uint256_t *x,
+#endif
+                                                   const uint256_t *y,
+                                                   uint32_t pkh[5]) {
+    uint32_t prefix = (y->limbs[0] & 1u) ? 0x03u : 0x02u;
+    uint32_t w[9];
+    uint32_t sha[8];
+    uint32_t rm_in[8];
+
+    pubkey_to_sha_input(x, prefix, w);
+    sha256_pubkey33(w, sha);
+
+    #pragma unroll
+    for (int i = 0; i < 8; i++) rm_in[i] = bswap32_dev(sha[i]);
+    ripemd160_sha32(rm_in, pkh);
+}
+
+static __device__ __forceinline__ void check_point(uint32_t thread_id,
+                                                   uint32_t key_offset,
+                                                   const uint256_t *x,
+                                                   const uint256_t *y,
+                                                   const uint32_t *target_pkh,
+                                                   uint32_t *found_count,
+                                                   uint32_t *results) {
+    uint32_t pkh[5];
+    hash_affine(x, y, pkh);
+
+    uint32_t diff = 0;
+    #pragma unroll
+    for (int i = 0; i < 5; i++) diff |= pkh[i] ^ target_pkh[i];
+
+    if (diff == 0) {
+        uint32_t idx = atomicAdd(found_count, 1u);
+        if (idx < MAX_HITS) {
+            results[idx * 2] = thread_id;
+            results[idx * 2 + 1] = key_offset;
+        }
+    }
+}
+
+static __global__ void search_kernel(const uint256_t *base_x,
+                                     const uint256_t *base_y,
+                                     const uint32_t *target_pkh,
+                                     uint32_t keys_per_thread,
+                                     uint32_t valid_keys,
+                                     const uint256_t *offset_table_x,
+                                     const uint256_t *offset_table_y,
+                                     const uint256_t *kg_table_x,
+                                     const uint256_t *kg_table_y,
+                                     uint32_t *found_count,
+                                     uint32_t *results) {
+    uint32_t t = blockIdx.x * blockDim.x + threadIdx.x;
+    uint32_t S = search_thread_keys(valid_keys,keys_per_thread,t);
+    if (S == 0) return;
+
+    /* start = base + (t*S)*G by walking the bits of t. */
+    jacobian_point_t R = point_infinity();
+    #pragma unroll
+    for (int b = 0; b < OFFSET_TABLE_BITS; b++) {
+        if ((t >> b) & 1u) {
+            point_add_mixed(&R, &offset_table_x[b], &offset_table_y[b], &R);
+        }
+    }
+    point_add_mixed(&R, base_x, base_y, &R);
+
+    /* First centre: start + BATCH_HALF*G. */
+    point_add_mixed(&R, &kg_table_x[BATCH_HALF - 1],
+                    &kg_table_y[BATCH_HALF - 1], &R);
+
+    uint256_t z_inv, z_inv_sq, z_inv_cu, px, py;
+    fp_inv(&R.z, &z_inv);
+    fp_sqr(&z_inv, &z_inv_sq);
+    fp_mul(&z_inv_sq, &z_inv, &z_inv_cu);
+    fp_mul(&R.x, &z_inv_sq, &px);
+    fp_mul(&R.y, &z_inv_cu, &py);
+
+    /* Running products of dx_i on the way forward, inverses on the way back. */
+    uint256_t A[KG_ENTRIES];
+    uint32_t c = BATCH_HALF;
+
+    for (; c - BATCH_HALF < S; c += BATCH_KEYS) {
+        uint256_t dx;
+        fp_sub(&kg_table_x[0], &px, &A[0]);
+        for (int i = 1; i < KG_ENTRIES; i++) {
+            fp_sub(&kg_table_x[i], &px, &dx);
+            fp_mul(&A[i - 1], &dx, &A[i]);
+        }
+
+        uint256_t u;
+        fp_inv(&A[KG_ENTRIES - 1], &u);
+        for (int i = KG_ENTRIES - 1; i > 0; i--) {
+            uint256_t inv_i;
+            fp_mul(&u, &A[i - 1], &inv_i);
+            fp_sub(&kg_table_x[i], &px, &dx);
+            fp_mul(&u, &dx, &u);
+            A[i] = inv_i;
+        }
+        A[0] = u;
+
+        if (c < S) check_point(t, c, &px, &py, target_pkh, found_count, results);
+
+        for (int i = 0; i < BATCH_HALF; i++) {
+            const uint256_t *inv = &A[i];
+            const uint256_t *gx = &kg_table_x[i];
+            const uint256_t *gy = &kg_table_y[i];
+            uint256_t sum_x;
+            fp_add(&px, gx, &sum_x);
+
+            for (int s = 0; s < 2; s++) {
+                uint256_t num;
+                uint32_t offset;
+                if (s == 0) {
+                    fp_sub(gy, &py, &num);
+                    offset = c + 1u + (uint32_t)i;
+                } else {
+                    uint256_t neg_gy;
+                    fp_neg(gy, &neg_gy);
+                    fp_sub(&neg_gy, &py, &num);
+                    offset = c - 1u - (uint32_t)i;
+                }
+
+                if (offset < S) {
+                    uint256_t lam, x3, y3;
+                    fp_mul(&num, inv, &lam);
+                    affine_add_with_lambda(&px, &py, gx, &lam, &x3, &y3);
+                    check_point(t, offset, &x3, &y3, target_pkh,
+                                found_count, results);
+                }
+            }
+        }
+
+        /* Advance the centre by BATCH_KEYS*G using the step entry's inverse. */
+        const uint256_t *gs_x = &kg_table_x[KG_ENTRIES - 1];
+        const uint256_t *gs_y = &kg_table_y[KG_ENTRIES - 1];
+        uint256_t ls, xs, ys, sum_x;
+        fp_sub(gs_y, &py, &ls);
+        fp_mul(&ls, &A[KG_ENTRIES - 1], &ls);
+        fp_add(&px, gs_x, &sum_x);
+        fp_sqr(&ls, &xs);
+        fp_sub(&xs, &sum_x, &xs);
+        fp_sub(&px, &xs, &ys);
+        fp_mul(&ls, &ys, &ys);
+        fp_sub(&ys, &py, &ys);
+        px = xs;
+        py = ys;
+    }
+}
+
+extern "C" int launch_search_kernel(const uint256_t *d_base_x,
+                                    const uint256_t *d_base_y,
+                                    const uint32_t *d_target_pkh,
+                                    uint32_t keys_per_thread,
+                                    const uint256_t *d_offset_table_x,
+                                    const uint256_t *d_offset_table_y,
+                                    const uint256_t *d_kg_table_x,
+                                    const uint256_t *d_kg_table_y,
+                                    uint32_t *d_found_count,
+                                    uint32_t *d_results,
+                                    uint32_t workgroups,
+                                    uint32_t valid_keys) {
+    search_kernel<<<workgroups, WORKGROUP_SIZE>>>(
+        d_base_x, d_base_y, d_target_pkh, keys_per_thread, valid_keys,
+        d_offset_table_x, d_offset_table_y,
+        d_kg_table_x, d_kg_table_y,
+        d_found_count, d_results);
+    return (int)cudaGetLastError();
+}

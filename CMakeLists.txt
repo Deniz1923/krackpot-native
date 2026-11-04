@@ -1,0 +1,144 @@
+cmake_minimum_required(VERSION 3.24)
+project(krackpot_native LANGUAGES C CUDA)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_CUDA_STANDARD 17)
+set(CMAKE_CUDA_STANDARD_REQUIRED ON)
+
+# RTX 40 series (Ada) is 89. Override with -DCMAKE_CUDA_ARCHITECTURES=<cc>.
+set(CMAKE_CUDA_ARCHITECTURES "89" CACHE STRING "CUDA architectures")
+
+find_package(CUDAToolkit REQUIRED)
+option(KRACKPOT_SPECIALIZED_SQUARE "Experimental symmetric field squaring" OFF)
+option(KRACKPOT_HASH_NOINLINE "Experimental separate hash function" OFF)
+option(KRACKPOT_MUL_COMPACT "Experimental compact multiplication loops" OFF)
+set(KRACKPOT_SHA_VARIANT "0" CACHE STRING "SHA schedule: 0 expanded, 1 rolling, 2 rolling chunks")
+set(KRACKPOT_RIPEMD_UNROLL "16" CACHE STRING "RIPEMD rounds unroll factor: 4 or 16")
+set(KRACKPOT_BLOCK_SIZE "64" CACHE STRING "CUDA threads per block: 64 or 128")
+if(NOT KRACKPOT_SHA_VARIANT MATCHES "^[012]$" OR NOT KRACKPOT_RIPEMD_UNROLL MATCHES "^(4|16)$" OR NOT KRACKPOT_BLOCK_SIZE MATCHES "^(64|128)$")
+    message(FATAL_ERROR "Unsupported experimental hash or block configuration")
+endif()
+set(KRACKPOT_BATCH_HALF "128" CACHE STRING "Inversion batch half-size: 32,64,128,256")
+set(KRACKPOT_BATCHES_PER_THREAD "2" CACHE STRING "Batches per thread: 2,4,8")
+if(NOT KRACKPOT_BATCH_HALF MATCHES "^(32|64|128|256)$" OR NOT KRACKPOT_BATCHES_PER_THREAD MATCHES "^(2|4|8)$")
+    message(FATAL_ERROR "Unsupported kernel batch geometry")
+endif()
+set(KRACKPOT_MAX_REGISTERS "64" CACHE STRING "CUDA register cap; 0 lets the compiler choose")
+if(NOT KRACKPOT_MAX_REGISTERS MATCHES "^[0-9]+$" OR KRACKPOT_MAX_REGISTERS GREATER 255)
+    message(FATAL_ERROR "KRACKPOT_MAX_REGISTERS must be 0..255")
+endif()
+
+set(C_SOURCES
+    src/main.c
+    src/coordinator.c
+    src/progress.c
+    src/chunk_order.c
+    src/schedule.c
+    src/coverage.c
+    src/secp256k1_cpu.c
+    src/hash_cpu.c
+    src/uint256_host.c
+)
+
+set(CUDA_SOURCES
+    src/search_kernel.cu
+)
+
+add_executable(krackpot_native ${C_SOURCES} ${CUDA_SOURCES})
+
+target_include_directories(krackpot_native PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CUDAToolkit_INCLUDE_DIRS}
+)
+target_compile_definitions(krackpot_native PRIVATE BATCH_HALF=${KRACKPOT_BATCH_HALF} BATCHES_PER_THREAD=${KRACKPOT_BATCHES_PER_THREAD})
+target_compile_definitions(krackpot_native PRIVATE KRACKPOT_SPECIALIZED_SQUARE=$<BOOL:${KRACKPOT_SPECIALIZED_SQUARE}>)
+set(EXPERIMENT_DEFINITIONS
+    KRACKPOT_SHA_VARIANT=${KRACKPOT_SHA_VARIANT}
+    KRACKPOT_RIPEMD_UNROLL=${KRACKPOT_RIPEMD_UNROLL}
+    KRACKPOT_HASH_NOINLINE=$<BOOL:${KRACKPOT_HASH_NOINLINE}>
+    KRACKPOT_MUL_COMPACT=$<BOOL:${KRACKPOT_MUL_COMPACT}>
+    WORKGROUP_SIZE=${KRACKPOT_BLOCK_SIZE})
+target_compile_definitions(krackpot_native PRIVATE ${EXPERIMENT_DEFINITIONS})
+
+target_compile_options(krackpot_native PRIVATE
+    $<$<COMPILE_LANGUAGE:C>:-O3>
+    $<$<COMPILE_LANGUAGE:C>:-march=native>
+    $<$<COMPILE_LANGUAGE:C>:-Wall>
+    $<$<COMPILE_LANGUAGE:C>:-Wextra>
+    $<$<COMPILE_LANGUAGE:CUDA>:-O3>
+    $<$<COMPILE_LANGUAGE:CUDA>:--use_fast_math>
+)
+
+if(KRACKPOT_MAX_REGISTERS GREATER 0)
+    target_compile_options(krackpot_native PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-maxrregcount=${KRACKPOT_MAX_REGISTERS}>)
+endif()
+
+target_link_libraries(krackpot_native PRIVATE CUDA::cudart)
+
+set_target_properties(krackpot_native PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
+)
+
+install(TARGETS krackpot_native DESTINATION bin)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(test_square_gpu tests/test_square_gpu.cu)
+    target_include_directories(test_square_gpu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_compile_definitions(test_square_gpu PRIVATE KRACKPOT_SPECIALIZED_SQUARE=$<BOOL:${KRACKPOT_SPECIALIZED_SQUARE}>)
+    target_compile_definitions(test_square_gpu PRIVATE ${EXPERIMENT_DEFINITIONS})
+    target_compile_options(test_square_gpu PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-O3>)
+    target_link_libraries(test_square_gpu PRIVATE CUDA::cudart)
+    add_executable(test_hash_gpu tests/test_hash_gpu.cu)
+    target_include_directories(test_hash_gpu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_compile_definitions(test_hash_gpu PRIVATE ${EXPERIMENT_DEFINITIONS})
+    target_compile_options(test_hash_gpu PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-O3>)
+    if(KRACKPOT_MAX_REGISTERS GREATER 0)
+        foreach(vector_target test_square_gpu test_hash_gpu)
+            target_compile_options(${vector_target} PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-maxrregcount=${KRACKPOT_MAX_REGISTERS}>)
+        endforeach()
+    endif()
+    target_link_libraries(test_hash_gpu PRIVATE CUDA::cudart)
+    add_executable(test_dispatch_bounds tests/test_dispatch_bounds.c)
+    target_include_directories(test_dispatch_bounds PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    add_test(NAME dispatch_bounds COMMAND test_dispatch_bounds)
+    add_executable(test_coverage tests/test_coverage.c src/coverage.c src/hash_cpu.c)
+    target_include_directories(test_coverage PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    add_test(NAME coverage COMMAND test_coverage)
+    set(PROGRESS_TEST_SOURCES src/progress.c src/chunk_order.c src/hash_cpu.c)
+    add_executable(test_progress tests/test_progress.c ${PROGRESS_TEST_SOURCES})
+    target_include_directories(test_progress PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    add_test(NAME progress COMMAND test_progress)
+    add_executable(test_progress_import tests/test_progress_import.c ${PROGRESS_TEST_SOURCES})
+    target_include_directories(test_progress_import PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    add_test(NAME progress_import COMMAND test_progress_import)
+    add_executable(test_checkpoint_faults tests/test_checkpoint_faults.c src/chunk_order.c src/hash_cpu.c)
+    target_include_directories(test_checkpoint_faults PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    add_test(NAME checkpoint_faults COMMAND test_checkpoint_faults)
+    add_executable(test_coordinator_checkpoint tests/test_coordinator_checkpoint.c
+        ${PROGRESS_TEST_SOURCES} src/schedule.c src/coverage.c src/secp256k1_cpu.c src/uint256_host.c)
+    target_include_directories(test_coordinator_checkpoint PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_cuda ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    add_test(NAME coordinator_checkpoint_cpu COMMAND test_coordinator_checkpoint)
+    add_executable(test_coordinator_checkpoint128 tests/test_coordinator_checkpoint.c
+        ${PROGRESS_TEST_SOURCES} src/schedule.c src/coverage.c src/secp256k1_cpu.c src/uint256_host.c)
+    target_compile_definitions(test_coordinator_checkpoint128 PRIVATE WORKGROUP_SIZE=128)
+    target_include_directories(test_coordinator_checkpoint128 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_cuda ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    add_test(NAME coordinator_checkpoint_cpu128 COMMAND test_coordinator_checkpoint128)
+    add_executable(test_checkpoint_model tests/test_checkpoint_model.c src/schedule.c src/coverage.c ${PROGRESS_TEST_SOURCES})
+    target_include_directories(test_checkpoint_model PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    add_test(NAME checkpoint_model COMMAND test_checkpoint_model)
+    set_tests_properties(checkpoint_model PROPERTIES TIMEOUT 60)
+    add_executable(test_shuffle tests/test_shuffle.c src/schedule.c src/coverage.c ${PROGRESS_TEST_SOURCES})
+    target_include_directories(test_shuffle PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    add_test(NAME shuffle COMMAND test_shuffle)
+    set_tests_properties(shuffle PROPERTIES TIMEOUT 30)
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_test(NAME cli_plan COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_krackpot_cli.py $<TARGET_FILE:krackpot_native>)
+    add_test(NAME pool_import COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pool_import.py)
+    add_test(NAME thermal_guard COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_thermal_tuning.py)
+    add_test(NAME square_arithmetic COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_square.py)
+    add_test(NAME hash_variants COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_hash_variants.py)
+    add_test(NAME optimization_suite COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_optimization_suite.py)
+    add_test(NAME launch_tools COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_launch_tools.py $<TARGET_FILE:krackpot_native>)
+endif()

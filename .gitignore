@@ -1,0 +1,32 @@
+# Generated build output
+/build/
+/archive/kangaroo-fork/build/
+/archive/kangaroo-fork/tests/*_bin
+
+# Local search state and sensitive solution data
+/calibration.bin
+/search-progress.dat
+/search-progress.dat.lock
+/search-progress.dat.tmp.*
+/solution.txt
+
+# Preserved metadata from the unfinished, uncommitted experiment
+/archive/kangaroo-git-metadata/
+
+# RCKangaroo generated output and private local sessions
+/rckangaroo/build*/
+/rckangaroo/RESULTS.TXT
+/RESULTS.TXT
+*.rck
+*.rck.lock
+*.rck.tmp.*
+__pycache__/
+/runs/
+
+/build-*/
+
+# Private conversation and generated historical experiment state
+/chat.txt
+/archive/previous-runs/
+/archive/kangaroo-fork/tests/*.bin
+/archive/kangaroo-notes/test_real.puzzle
