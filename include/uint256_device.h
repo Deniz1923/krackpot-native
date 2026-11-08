@@ -106,6 +106,28 @@ static __device__ __forceinline__ uint64_t mul32(uint32_t a, uint32_t b) {
 
 /* 256x256 -> 512-bit product. */
 static __device__ void u256_mul(const uint256_t *a, const uint256_t *b, uint32_t r[16]) {
+#if KRACKPOT_MUL_COLUMN
+    /* At most eight 64-bit products plus the previous column's carry:
+     * less than 2^68, so this 96-bit accumulator cannot overflow. */
+    uint64_t lo = 0;
+    uint32_t hi = 0;
+    #pragma unroll
+    for (int column = 0; column < 15; column++) {
+        #pragma unroll
+        for (int i = 0; i < 8; i++) {
+            int j = column - i;
+            if (j >= 0 && j < 8) {
+                uint64_t previous = lo;
+                lo += (uint64_t)a->limbs[i] * b->limbs[j];
+                hi += lo < previous;
+            }
+        }
+        r[column] = (uint32_t)lo;
+        lo = (lo >> 32) | ((uint64_t)hi << 32);
+        hi = 0;
+    }
+    r[15] = (uint32_t)lo;
+#else
     #pragma unroll
     for (int i = 0; i < 16; i++) r[i] = 0;
 
@@ -125,6 +147,7 @@ static __device__ void u256_mul(const uint256_t *a, const uint256_t *b, uint32_t
         }
         r[i + 8] = (uint32_t)carry;
     }
+#endif
 }
 
 /* Symmetric Comba square: 8 diagonal and 28 distinct cross-products.
@@ -158,6 +181,49 @@ static __device__ __forceinline__ void u256_square(const uint256_t *a,uint32_t r
 
 /* Reduce a 512-bit value modulo p using 2^256 = 2^32 + 977. */
 static __device__ void mod_p(const uint32_t a[16], uint256_t *out) {
+#if KRACKPOT_REDUCE_FUSED
+    /* B=2^32, c=B+977, p=B^8-c. Fuse lo + 977*hi + B*hi
+     * into one limb pass. Each sum is < 980*B, safely below 2^64.
+     * Its high part e is <= B+977. A second fold adds e*c (<2^65).
+     * The next carry is at most one. If folding it overflows again,
+     * the wrapped value is <c; one final fold then cannot overflow. */
+    uint256_t rr;
+    uint64_t carry = 0;
+    #pragma unroll
+    for (int i = 0; i < 8; i++) {
+        uint64_t sum = (uint64_t)a[i] + (uint64_t)a[i+8]*977u + carry;
+        if (i) sum += a[i+7];
+        rr.limbs[i] = (uint32_t)sum;
+        carry = sum >> 32;
+    }
+    uint64_t e = (uint64_t)a[15] + carry;
+    /* e*977 fits 42 bits. e*B is added in the following limb. */
+    carry = e*977u;
+    #pragma unroll
+    for (int i = 0; i < 8; i++) {
+        if (i == 1) carry += e;
+        carry += rr.limbs[i];
+        rr.limbs[i] = (uint32_t)carry;
+        carry >>= 32;
+    }
+    #pragma unroll
+    for (int fold = 0; fold < 2; fold++) {
+        e = carry;
+        carry *= 977u;
+        #pragma unroll
+        for (int i = 0; i < 8; i++) {
+            if (i == 1) carry += e;
+            carry += rr.limbs[i];
+            rr.limbs[i] = (uint32_t)carry;
+            carry >>= 32;
+        }
+    }
+    uint256_t p = p256_value();
+    if (u256_geq(&rr, &p)) {
+        uint32_t borrow;
+        u256_sub_raw(&rr, &p, out, &borrow);
+    } else *out = rr;
+#else
     const uint32_t C = 977u;
     uint32_t r[8];
     uint32_t r8, r9;
@@ -253,6 +319,7 @@ static __device__ void mod_p(const uint32_t a[16], uint256_t *out) {
     } else {
         *out = rr;
     }
+#endif
 }
 
 static __device__ void fp_mul(const uint256_t *a, const uint256_t *b, uint256_t *r) {

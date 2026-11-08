@@ -1,0 +1,119 @@
+# Arithmetic experiment batch, 2026-11-08
+
+This batch implements roadmap item6 and prepares two isolated experiments
+motivated by the promoted kernel's integer instruction profile. It does not
+promote an optimization or establish a GPU speedup. Production settings and
+search checkpoints remain unchanged. GPU validation and measurements are pending.
+
+The comparison baseline is the promoted separate hash implementation: cap96,
+H128/G4, block64, expanded SHA, RIPEMD unroll16, generic squaring and ordinary
+multiplication/reduction. Global CMake defaults remain the original defaults.
+
+| Candidate | Only difference from comparison baseline |
+| --- | --- |
+| `mul-column` | `KRACKPOT_MUL_COLUMN=ON`: column-wise full multiplication with a 96-bit accumulator |
+| `reduce-fused` | `KRACKPOT_REDUCE_FUSED=ON`: combine the first reduction fold's two carry passes |
+
+Both options default off. This is a full unequal-operand multiplier, distinct
+from the previously measured symmetric square and compact-loop candidates.
+It uses ordinary integer C++ so the CUDA compiler can schedule the operations;
+no handwritten PTX or driver/hardware changes are involved.
+
+## Arithmetic bounds
+
+Write B=2^32, c=B+977, p=B^8−c. A multiplication column accumulates at most
+eight products smaller than B² plus the preceding column's carry. The total
+is below 2^68; a 64-bit low accumulator and 32-bit overflow counter suffice.
+Each emitted limb removes the low 32 bits before advancing the column.
+
+For reduction, split an arbitrary 512-bit input into L+B^8 H. The fused pass
+computes L+977H+BH one limb at a time, with every sum below 980B. Its high
+part e is at most B+977. Folding e*c adds less than 2^65 and leaves a carry
+of at most one above bit255. Folding that carry adds c. If this overflows,
+the wrapped value is below c, so the final carry fold is below 2c and cannot
+overflow again. The result lies below B^8; one conditional subtraction of p
+therefore produces the canonical residue. All bounds apply to arbitrary
+512-bit inputs, not only products of canonical field elements.
+
+## Independent correctness gate
+
+`tests/test_field.py` uses Python integers for full products and modulo p,
+and a separate affine curve group law for expected curve results. It compiles
+the actual device headers for CPU execution in four configurations: baseline,
+each individual option, and both together. Its 13,576 deterministic vectors
+cover:
+
+- Unequal operands, all-ones limbs, long carry chains, individual bits and
+  seeded random 256-bit pairs.
+- Arbitrary 512-bit reduction inputs, p multiples and their neighbors,
+  including values near the maximum 512-bit input.
+- Field multiplication with a separate output, left/right output aliases,
+  and identical inputs/output for squaring.
+- Jacobian doubling and mixed addition, separate and in place, infinity,
+  equal/opposite points, random scalar multiples and nontrivial Z scaling.
+- The search kernel's affine slope/addition helper, including output aliases.
+
+There are 12,936 arithmetic and640 curve vectors. Each arithmetic vector
+checks six outputs; each curve vector checks six outputs. Expected answers
+never come from the candidate implementation. Curve comparisons normalize
+to independent expected affine points; infinity is explicitly represented.
+
+The same expected vectors are serialized for `test_field_gpu`. That executable
+requires `--allow-gpu`, validates record counts, kinds and exact file length
+before CUDA allocation, and compares every output word. It is built by CMake
+but is deliberately absent from CTest. Existing square/inverse, hash, pipeline
+and checkpoint tests remain additional gates.
+
+## Reproduce and run later
+
+CPU-only preparation (compiles CUDA, executes no GPU work):
+
+```sh
+python3 tools/optimization_suite.py --batch arithmetic --prepare
+```
+
+This creates three isolated `build-suite-arithmetic-*` directories, runs CPU
+checks, and writes executable/vector/source SHA256 identities to
+`runs/arithmetic-suite/prepared.json`. It does not rebuild `build-reg96`.
+The old experiment matrix and its reports remain separate. Changing source
+or a prepared artifact invalidates preparation rather than reusing stale tests.
+
+Once GPU testing is authorized, with AC connected and other searches stopped:
+
+```sh
+python3 tools/optimization_suite.py --batch arithmetic --run --allow-gpu
+```
+
+The existing controller verifies AC throughout, waits at least10 seconds and
+for <=55°C before each action, clamps cutoff to <=85°C and the device limit,
+and monitors competing CUDA processes. All three builds must pass independent
+field/curve, square/inverse, hash and pipeline correctness before comparisons.
+Two-second ABBA screening is followed by ABBAABBA confirmation only for
+consistent promising candidates. Confirmation requires all four pairs positive
+and median gain >2%. If both changes qualify, their combination must pass
+correctness and beat both baseline and the best individual candidate.
+Qualifying candidates must also pass baseline/candidate/baseline checkpoint
+continuation in private temporary state. No automatic production promotion.
+
+Interrupted runs can resume with the saved report path:
+
+```sh
+python3 tools/optimization_suite.py --resume runs/arithmetic-suite/run-TIMESTAMP/report.json --allow-gpu
+```
+
+The report itself selects the prepared batch when resuming. All raw reports,
+vectors, binaries and real search state stay outside Git.
+
+## Preparation findings
+
+All19 CPU CTest groups passed. The independent field/curve oracle passed
+13,576 vectors in each of the four configurations (54,304 vector evaluations).
+The three isolated CUDA executables and their GPU test targets compiled;
+CPU known-answer self-tests passed for all three solver builds.
+
+CPU-only resource inspection reports96 registers for all three search kernels.
+Baseline and column multiplication use4576 stack bytes; fused reduction uses
+4480. These are compiler resource counts, not measured performance or GPU
+correctness results. The existing production executable and both local Puzzle71
+checkpoints retained identical bytes throughout preparation. No GPU workloads
+were executed.

@@ -6,7 +6,10 @@ median gain8.76% and all four direct pairs against compiler-selected registers
 with median gain6.10%. See [measurements](optimization-results-2026-11-04.md).
 All proposals below are hypotheses or engineering improvements, not promised
 speedups. The user authorized documenting the entire list and executing item1.
-Items2–21 remain deferred until requested.
+The next authorized batch completes the CPU oracle work in item6 and prepares
+isolated multiplication/carry and reduction experiments related to items11–12;
+see [arithmetic experiments](arithmetic-experiments.md). GPU checks and speed
+comparisons for that batch remain pending. Other items remain deferred.
 
 | # | Proposal | Purpose and decision gate |
 | --- | --- | --- |
@@ -15,7 +18,7 @@ Items2–21 remain deferred until requested.
 | 3 | Sustainable throughput measurements | Measure keys searched under a controlled thermal limit, beyond two-second peaks. Do not change hardware clock, fan or power settings. |
 | 4 | Reproducible optimized build preset | Recreate the promoted configuration from a fresh checkout without relying on an ignored CMake cache. Keep an explicit baseline configuration. |
 | 5 | Benchmark confidence and efficiency | More balanced pairs for close outcomes; report clock/power variation and uncertainty. Reuse correctness results only for identical executable/vector identities and a compatible environment. |
-| 6 | Broader independent math tests | Add arbitrary multiplication-pair, reduction and curve-operation oracles before substantial arithmetic rewrites. Existing vectors emphasize squares, inverses, hashes and selected keys. |
+| 6 | Broader independent math tests | CPU implementation complete: 13,576 independent field/curve vectors across baseline and three arithmetic flag combinations. Matching GPU vector checks prepared; execution pending. See [arithmetic batch](arithmetic-experiments.md). |
 | 7 | Full-batch and partial-tail specialization | Remove unnecessary boundary checks from complete batches while retaining exact clipping at range/exclusion boundaries. Require independent no-overrun and checkpoint tests. |
 | 8 | Finer function boundaries | Try selected SHA, RIPEMD, inversion and point-setup inlining boundaries. Inspect actual generated code, register/stack use and measured throughput. |
 | 9 | Retune geometry around the winner | Test selected register/batch/block alternatives with the separate hash function. Avoid an exhaustive grid and do not mistake earlier old-hash tests for measurements of every interaction. |

@@ -58,3 +58,5 @@ The [prepared optimization suite](docs/optimization-suite.md) builds candidates 
 The [checkpoint audit](docs/checkpoint-audit.md) records CPU crash/recovery tests and fixes for graceful-stop commits and checkpoint aliases.
 
 The [optimization roadmap](docs/optimization-roadmap.md) preserves the full next-experiment shortlist; item1 is complete in the [promoted-kernel profile](docs/promoted-kernel-profile-2026-11-04.md).
+
+The [arithmetic experiment batch](docs/arithmetic-experiments.md) adds independent field/curve oracles and two isolated candidates against the promoted configuration. Prepare without GPU work using `python3 tools/optimization_suite.py --batch arithmetic --prepare`; GPU comparisons require a separate explicit invocation.

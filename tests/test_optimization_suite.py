@@ -28,17 +28,18 @@ class SuiteTests(unittest.TestCase):
                 configs={}
                 def make_artifacts(name):
                     folder=root/name;folder.mkdir();artifacts={}
-                    for kind in ('solver','hash','arithmetic'):
+                    for kind in ('solver','hash','arithmetic','field'):
                         p=folder/kind;p.write_bytes(b'CPU fake')
                         artifacts[kind]=dict(path=str(p),sha256=m.file_hash(p))
                     return artifacts
                 items=[('baseline','0'),('fast','1'),('slow','2')]+([('fast2','0')] if combine else [])
                 for name,variant in items:
-                    configs[name]=dict(name=name,flags=m.DEFAULTS|{'KRACKPOT_SHA_VARIANT':variant},artifacts=make_artifacts(name))
-                if combine:configs['fast2']['flags']['KRACKPOT_HASH_NOINLINE']='ON'
+                    configs[name]=dict(name=name,flags=m.DEFAULTS|{'KRACKPOT_SHA_VARIANT':variant,
+                                       'KRACKPOT_HASH_NOINLINE':'ON'},artifacts=make_artifacts(name))
+                if combine:configs['fast2']['flags']['KRACKPOT_RIPEMD_UNROLL']='4'
                 vector=root/'vectors';vector.write_bytes(b'CPU fake vectors')
                 data=dict(source_sha256=m.source_fingerprint(root),configurations=configs,
-                          vectors={kind:dict(path=str(vector),sha256=m.file_hash(vector),count=2) for kind in ('hash','arithmetic')})
+                          vectors={kind:dict(path=str(vector),sha256=m.file_hash(vector),count=2) for kind in ('hash','arithmetic','field')})
                 prepared.write_text(json.dumps(data));calls=[];idle_calls=0;failed=False
                 def idle():
                     nonlocal idle_calls,failed
@@ -50,6 +51,7 @@ class SuiteTests(unittest.TestCase):
                     p=Path(command[0]);name=p.parent.name
                     if p.name=='hash':output='GPU hash vectors: 2 matched'
                     elif p.name=='arithmetic':output='GPU arithmetic: 2 matched'
+                    elif p.name=='field':output='GPU field vectors: 2 matched'
                     elif '--selftest' in command:output='GPU pipeline selftest: all tests passed'
                     elif '--shuffle' in command:
                         state=Path(cwd)/'search-progress.dat'
@@ -63,6 +65,7 @@ class SuiteTests(unittest.TestCase):
                 def fake_build(config):
                     self.assertEqual(config['flags']['KRACKPOT_SHA_VARIANT'],'1')
                     self.assertEqual(config['flags']['KRACKPOT_HASH_NOINLINE'],'ON')
+                    self.assertEqual(config['flags']['KRACKPOT_RIPEMD_UNROLL'],'4')
                     return config|dict(artifacts=make_artifacts('combined'))
                 with contextlib.ExitStack() as stack,contextlib.redirect_stdout(io.StringIO()):
                     for name,value in (('ROOT',root),('PREPARED',prepared),('require_ac',lambda:{'AC':True}),
@@ -142,6 +145,21 @@ class SuiteTests(unittest.TestCase):
         data=json.loads(result.stdout)
         self.assertEqual(len(data['candidates']),11)
         self.assertEqual(len({x['name'] for x in data['candidates']}),11)
+
+    def test_arithmetic_batch_uses_promoted_baseline_and_isolated_knobs(self):
+        result=subprocess.run([sys.executable,str(ROOT/'tools/optimization_suite.py'),
+                               '--batch','arithmetic','--plan'],env={'PATH':''},
+                              capture_output=True,text=True,timeout=5)
+        self.assertEqual(result.returncode,0,result.stderr)
+        configs=json.loads(result.stdout)['candidates']
+        self.assertEqual([x['name'] for x in configs],['baseline','mul-column','reduce-fused'])
+        baseline=configs[0]['flags']
+        self.assertEqual(baseline['KRACKPOT_HASH_NOINLINE'],'ON')
+        self.assertEqual(baseline['KRACKPOT_MAX_REGISTERS'],'96')
+        self.assertEqual(baseline['KRACKPOT_BATCHES_PER_THREAD'],'4')
+        for candidate,knob in zip(configs[1:],('KRACKPOT_MUL_COLUMN','KRACKPOT_REDUCE_FUSED')):
+            self.assertEqual({k for k,v in candidate['flags'].items() if v!=baseline[k]},{knob})
+            self.assertTrue(candidate['build_tag'].startswith('arithmetic-'))
 
     def test_pair_decision_requires_consistent_gain(self):
         m=module()

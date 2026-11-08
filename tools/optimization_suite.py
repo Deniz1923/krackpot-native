@@ -24,7 +24,8 @@ PREPARED=ROOT/'runs/optimization-suite/prepared.json'
 DEFAULTS=dict(KRACKPOT_MAX_REGISTERS='96',KRACKPOT_BATCH_HALF='128',
               KRACKPOT_BATCHES_PER_THREAD='4',KRACKPOT_SPECIALIZED_SQUARE='OFF',
               KRACKPOT_SHA_VARIANT='0',KRACKPOT_RIPEMD_UNROLL='16',
-              KRACKPOT_HASH_NOINLINE='OFF',KRACKPOT_MUL_COMPACT='OFF',KRACKPOT_BLOCK_SIZE='64')
+              KRACKPOT_HASH_NOINLINE='OFF',KRACKPOT_MUL_COMPACT='OFF',KRACKPOT_BLOCK_SIZE='64',
+              KRACKPOT_MUL_COLUMN='OFF',KRACKPOT_REDUCE_FUSED='OFF')
 
 def now():return datetime.datetime.now(datetime.timezone.utc).isoformat()
 def file_hash(path):return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -38,7 +39,12 @@ def source_fingerprint(root):
         if p.is_file():h.update(str(p.relative_to(root)).encode()+b'\0'+p.read_bytes()+b'\0')
     return h.hexdigest()
 
-def candidates():
+def candidates(batch='original'):
+    if batch=='arithmetic':
+        defaults=DEFAULTS|dict(KRACKPOT_HASH_NOINLINE='ON')
+        return [dict(name=n,build_tag='arithmetic-'+n,flags=defaults|f) for n,f in
+                [('baseline',{}),('mul-column',dict(KRACKPOT_MUL_COLUMN='ON')),
+                 ('reduce-fused',dict(KRACKPOT_REDUCE_FUSED='ON'))]]
     variants=[('baseline',{}),('sha-rolling',dict(KRACKPOT_SHA_VARIANT='1')),
               ('sha-chunks',dict(KRACKPOT_SHA_VARIANT='2')),
               ('hash-noinline',dict(KRACKPOT_HASH_NOINLINE='ON')),
@@ -103,7 +109,7 @@ def summarize_pairs(rows,baseline,candidate):
                 promising=min(gains)>0 and statistics.median(gains)>1)
 
 def build_candidate(config):
-    folder=ROOT/f'build-suite-{config["name"]}'
+    folder=ROOT/f'build-suite-{config.get("build_tag",config["name"])}'
     folder.mkdir(exist_ok=True)
     command=['cmake','-S',str(ROOT),'-B',str(folder),'-DCMAKE_BUILD_TYPE=Release',
              '-DCMAKE_CUDA_ARCHITECTURES=89','-DBUILD_TESTING=ON','-DCMAKE_CUDA_FLAGS=']
@@ -124,38 +130,43 @@ def build_candidate(config):
     instructions=[line.strip() for line in (folder/'kernel.sass').read_text().splitlines()
                   if re.match(r'\s*/\*[0-9a-f]+\*/\s+\S',line)]
     artifacts={}
-    for key,name in (('solver','krackpot_native'),('hash','test_hash_gpu'),('arithmetic','test_square_gpu')):
+    for key,name in (('solver','krackpot_native'),('hash','test_hash_gpu'),('arithmetic','test_square_gpu'),('field','test_field_gpu')):
         p=folder/name;artifacts[key]=dict(path=str(p),sha256=file_hash(p))
     return config|dict(artifacts=artifacts,sass_instructions=len(instructions),
                        sass_sha256=hashlib.sha256('\n'.join(instructions).encode()).hexdigest())
 
-def prepare():
+def prepare(batch='original',prepared_path=None):
+    if prepared_path is None:prepared_path=PREPARED
     stamp=source_fingerprint(ROOT);configs={}
-    os.umask(0o077);PREPARED.parent.mkdir(parents=True,exist_ok=True)
-    for config in candidates():
+    os.umask(0o077);prepared_path.parent.mkdir(parents=True,exist_ok=True)
+    for config in candidates(batch):
         print(f'CPU build/check: {config["name"]}',flush=True)
         configs[config['name']]=build_candidate(config)
-    subprocess.run(['ctest','--test-dir',str(ROOT/'build-suite-baseline'),'--output-on-failure'],check=True,timeout=180)
+    baseline=Path(configs['baseline']['artifacts']['solver']['path']).parent
+    subprocess.run(['ctest','--test-dir',str(baseline),'--output-on-failure'],check=True,timeout=180)
     sys.path.insert(0,str(ROOT/'tests'))
     from test_hash_variants import vectors
     from test_square import cases,P
-    hash_path=PREPARED.parent/'hash-vectors.bin';count=vectors(hash_path)
-    arithmetic=PREPARED.parent/'arithmetic-vectors.bin';values=cases()
+    hash_path=prepared_path.parent/'hash-vectors.bin';count=vectors(hash_path)
+    arithmetic=prepared_path.parent/'arithmetic-vectors.bin';values=cases()
     with arithmetic.open('wb') as f:
         f.write(struct.pack('<I',len(values)))
         for a in values:
             inverse=pow(a%P,-1,P) if a%P else 0
             f.write(a.to_bytes(32,'little')+(a*a).to_bytes(64,'little')+
                     pow(a,2,P).to_bytes(32,'little')+inverse.to_bytes(32,'little'))
+    from test_field import vectors as field_vectors
+    field_path=prepared_path.parent/'field-vectors.bin';field_count=field_vectors(field_path)
     if source_fingerprint(ROOT)!=stamp:raise ValueError('source changed during preparation; repeat --prepare')
-    data=dict(version=1,prepared_utc=now(),source_sha256=stamp,configurations=configs,
+    data=dict(version=1,batch=batch,prepared_utc=now(),source_sha256=stamp,configurations=configs,
               vectors={n:dict(path=str(p),sha256=file_hash(p),count=c) for n,p,c in
-                       (('hash',hash_path,count),('arithmetic',arithmetic,len(values)))},
+                       (('hash',hash_path,count),('arithmetic',arithmetic,len(values)),('field',field_path,field_count))},
               production_binary_sha256=file_hash(ROOT/'build-reg96/krackpot_native'))
-    save_report(PREPARED,data)
-    print(f'Prepared {len(configs)} configurations; no GPU commands executed.\nManifest: {PREPARED}',flush=True)
+    save_report(prepared_path,data)
+    print(f'Prepared {len(configs)} configurations; no GPU commands executed.\nManifest: {prepared_path}',flush=True)
 
-def run_suite(resume=None):
+def run_suite(resume=None,prepared_path=None):
+    if prepared_path is None:prepared_path=PREPARED
     require_ac() # Must happen before any nvidia-smi call or CUDA child.
     signal.signal(signal.SIGTERM,handle_termination);os.umask(0o077)
     if resume:
@@ -163,8 +174,8 @@ def run_suite(resume=None):
         data=report['prepared']
         if report.get('complete'):print(f'Already completed: {path}');return
     else:
-        data=json.loads(PREPARED.read_text())
-        folder=PREPARED.parent/datetime.datetime.now(datetime.timezone.utc).strftime('run-%Y%m%dT%H%M%S.%fZ')
+        data=json.loads(prepared_path.read_text())
+        folder=prepared_path.parent/datetime.datetime.now(datetime.timezone.utc).strftime('run-%Y%m%dT%H%M%S.%fZ')
         folder.mkdir(exist_ok=False);path=folder/'report.json'
         report=dict(prepared=data,started_utc=now(),actions={},screening={},confirmation={},complete=False)
     validate_manifest(ROOT,data);require_idle()
@@ -180,7 +191,7 @@ def run_suite(resume=None):
         validate_manifest(ROOT,data);require_ac();require_idle()
         before=cool_down(55,limit,sensor=sensor);require_ac();require_idle()
         entry=configs[name];art=entry['artifacts'];binary=art['solver']['path']
-        if kind in ('hash','arithmetic'):
+        if kind in ('hash','arithmetic','field'):
             command=[art[kind]['path'],'--allow-gpu',data['vectors'][kind]['path']]
         elif kind=='pipeline':command=[binary,'--selftest']
         elif kind=='resume':command=[binary,'--shuffle']
@@ -196,6 +207,7 @@ def run_suite(resume=None):
         else:
             marker={'hash':f'GPU hash vectors: {data["vectors"]["hash"]["count"]} ',
                     'arithmetic':f'GPU arithmetic: {data["vectors"]["arithmetic"]["count"]} ',
+                    'field':f'GPU field vectors: {data["vectors"]["field"]["count"]} ',
                     'pipeline':'GPU pipeline selftest: all tests passed','resume':'Search stopped.'}[kind]
             if marker not in result['output']:raise ValueError(f'missing {kind} success marker')
         # Do not cache a measurement rejected by the final environment checks.
@@ -206,7 +218,7 @@ def run_suite(resume=None):
         if 'mkeys_per_second' in record:print(f'  {record["mkeys_per_second"]:.2f} Mkeys/s; peak {record["peak_c"]:.0f} C',flush=True)
         return record
     def correctness(name):
-        for kind in ('hash','arithmetic','pipeline'):action(f'correctness/{name}/{kind}',name,kind)
+        for kind in ('hash','arithmetic','field','pipeline'):action(f'correctness/{name}/{kind}',name,kind)
     def compare(name,phase,baseline='baseline'):
         order=(baseline,name,name,baseline)*(1 if phase=='screen' else 2)
         rows=[action(f'{phase}/{baseline}/{name}/{i}',n,phase) for i,n in enumerate(order)]
@@ -220,16 +232,18 @@ def run_suite(resume=None):
                 report['confirmation'][name]=compare(name,'confirm');persist()
         winners=[n for n,s in report['confirmation'].items() if n!='combined' and s['qualifies']]
         # Pick the best measured alternative for each knob; no combinatorial grid.
-        flags=DEFAULTS.copy();best_by_knob={}
+        defaults=configs['baseline']['flags']
+        flags=defaults.copy();best_by_knob={}
         for name in winners:
             gain=report['confirmation'][name]['median_gain_percent']
             for key,value in configs[name]['flags'].items():
-                if value!=DEFAULTS[key] and gain>best_by_knob.get(key,(-1,None))[0]:best_by_knob[key]=(gain,value)
+                if value!=defaults[key] and gain>best_by_knob.get(key,(-1,None))[0]:best_by_knob[key]=(gain,value)
         for key,(_,value) in best_by_knob.items():flags[key]=value
         if len(best_by_knob)>1:
             if 'combined' not in configs:
                 print('CPU build: combination of independently confirmed changes',flush=True)
-                require_ac();configs['combined']=build_candidate(dict(name='combined',flags=flags));persist()
+                require_ac();configs['combined']=build_candidate(dict(name='combined',
+                    build_tag=data.get('batch','original')+'-combined',flags=flags));persist()
             correctness('combined')
             report['confirmation']['combined']=compare('combined','confirm');persist()
             if report['confirmation']['combined']['qualifies']:
@@ -269,11 +283,13 @@ def main():
     modes=parser.add_mutually_exclusive_group(required=True)
     modes.add_argument('--plan',action='store_true');modes.add_argument('--prepare',action='store_true')
     modes.add_argument('--run',action='store_true');modes.add_argument('--resume',type=Path)
+    parser.add_argument('--batch',choices=('original','arithmetic'),default='original')
     parser.add_argument('--allow-gpu',action='store_true');args=parser.parse_args()
+    prepared_path=PREPARED if args.batch=='original' else ROOT/'runs/arithmetic-suite/prepared.json'
     if args.plan:
-        print(json.dumps(dict(candidates=candidates(),gpu_now=False,cutoff_c=85,burst_seconds=2,ac_required=True),indent=2));return
-    if args.prepare:prepare();return
+        print(json.dumps(dict(candidates=candidates(args.batch),gpu_now=False,cutoff_c=85,burst_seconds=2,ac_required=True),indent=2));return
+    if args.prepare:prepare(args.batch,prepared_path);return
     if not args.allow_gpu:parser.error('--allow-gpu is required for --run/--resume')
-    run_suite(args.resume)
+    run_suite(args.resume,prepared_path)
 
 if __name__=='__main__':main()
