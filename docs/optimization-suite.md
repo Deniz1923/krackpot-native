@@ -7,6 +7,12 @@ GPU settings, or automatically promote a candidate. No speedup is assumed.
 The [2026-11-04 results](optimization-results-2026-11-04.md) record the completed
 GPU suite, confirmed winners, direct comparison and checkpoint checks.
 
+Later batches have their own baselines and manifests: the
+[arithmetic experiments](arithmetic-experiments.md) and
+[geometry around fused reduction](geometry-experiments-2026-11-08.md).
+Select them using `--batch arithmetic` or `--batch geometry` with the Python
+suite's `--plan`, `--prepare` and explicitly authorized `--run --allow-gpu` modes.
+
 ## Commands
 
 From the project directory:

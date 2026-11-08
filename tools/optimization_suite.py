@@ -40,6 +40,13 @@ def source_fingerprint(root):
     return h.hexdigest()
 
 def candidates(batch='original'):
+    if batch=='geometry':
+        defaults=DEFAULTS|dict(KRACKPOT_HASH_NOINLINE='ON',KRACKPOT_REDUCE_FUSED='ON')
+        variants=[('baseline',{}),('reg80',dict(KRACKPOT_MAX_REGISTERS='80')),
+                  ('reg112',dict(KRACKPOT_MAX_REGISTERS='112')),
+                  ('batches2',dict(KRACKPOT_BATCHES_PER_THREAD='2')),
+                  ('batches8',dict(KRACKPOT_BATCHES_PER_THREAD='8'))]
+        return [dict(name=n,build_tag='geometry-'+n,flags=defaults|f) for n,f in variants]
     if batch=='arithmetic':
         defaults=DEFAULTS|dict(KRACKPOT_HASH_NOINLINE='ON')
         return [dict(name=n,build_tag='arithmetic-'+n,flags=defaults|f) for n,f in
@@ -283,9 +290,9 @@ def main():
     modes=parser.add_mutually_exclusive_group(required=True)
     modes.add_argument('--plan',action='store_true');modes.add_argument('--prepare',action='store_true')
     modes.add_argument('--run',action='store_true');modes.add_argument('--resume',type=Path)
-    parser.add_argument('--batch',choices=('original','arithmetic'),default='original')
+    parser.add_argument('--batch',choices=('original','arithmetic','geometry'),default='original')
     parser.add_argument('--allow-gpu',action='store_true');args=parser.parse_args()
-    prepared_path=PREPARED if args.batch=='original' else ROOT/'runs/arithmetic-suite/prepared.json'
+    prepared_path=PREPARED if args.batch=='original' else ROOT/f'runs/{args.batch}-suite/prepared.json'
     if args.plan:
         print(json.dumps(dict(candidates=candidates(args.batch),gpu_now=False,cutoff_c=85,burst_seconds=2,ac_required=True),indent=2));return
     if args.prepare:prepare(args.batch,prepared_path);return
