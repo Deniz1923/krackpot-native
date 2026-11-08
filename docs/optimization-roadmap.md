@@ -10,7 +10,8 @@ The next authorized batch completes the CPU oracle work in item6 and prepares
 isolated multiplication/carry and reduction experiments related to items11–12;
 see [arithmetic experiments](arithmetic-experiments.md). GPU checks passed for
 all three builds; fused reduction won with median paired gain8.20%, while
-column multiplication lost. Promotion remains separate from the experiment.
+column multiplication lost. Fused reduction was subsequently promoted into
+the launcher's production executable with checkpoints preserved.
 Other items remain deferred.
 
 | # | Proposal | Purpose and decision gate |

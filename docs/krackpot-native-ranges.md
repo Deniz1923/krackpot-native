@@ -79,7 +79,7 @@ The 64-register build cap remains the default. Compiler analysis for SM89 found 
 The measured production variant is built separately under build-reg96/. To rebuild:
 
 ```sh
-cmake -S . -B build-reg96 -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DKRACKPOT_MAX_REGISTERS=96 -DKRACKPOT_BATCH_HALF=128 -DKRACKPOT_BATCHES_PER_THREAD=4 -DKRACKPOT_BLOCK_SIZE=64 -DKRACKPOT_HASH_NOINLINE=ON -DKRACKPOT_SHA_VARIANT=0 -DKRACKPOT_RIPEMD_UNROLL=16 -DKRACKPOT_MUL_COMPACT=OFF -DKRACKPOT_SPECIALIZED_SQUARE=OFF
+cmake -S . -B build-reg96 -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DKRACKPOT_MAX_REGISTERS=96 -DKRACKPOT_BATCH_HALF=128 -DKRACKPOT_BATCHES_PER_THREAD=4 -DKRACKPOT_BLOCK_SIZE=64 -DKRACKPOT_HASH_NOINLINE=ON -DKRACKPOT_SHA_VARIANT=0 -DKRACKPOT_RIPEMD_UNROLL=16 -DKRACKPOT_MUL_COMPACT=OFF -DKRACKPOT_MUL_COLUMN=OFF -DKRACKPOT_REDUCE_FUSED=ON -DKRACKPOT_SPECIALIZED_SQUARE=OFF -DCMAKE_CUDA_FLAGS= -DBUILD_TESTING=ON
 cmake --build build-reg96 -j2
 ```
 
@@ -94,6 +94,12 @@ approval, `build-reg96` was rebuilt with `KRACKPOT_HASH_NOINLINE=ON`, preserving
 the other selected settings and the existing launcher/checkpoint path. The
 tested candidate passed GPU correctness and baseline→candidate→baseline resume
 checks. See [full results](optimization-results-2026-11-04.md).
+
+On 2026-11-08, fused reduction won all four confirmation pairs against that
+separate-hash baseline, with median paired gain8.20% and peak74.53°C. It passed
+independent GPU arithmetic/hash/pipeline checks and cross-build checkpoint
+continuation. Production now additionally enables `KRACKPOT_REDUCE_FUSED=ON`;
+column multiplication stays off. See [arithmetic results](arithmetic-experiments.md).
 
 The legacy register-comparison script below now records complete CMake configurations because the standard/optimized builds also differ in kernel geometry. It does not monitor temperatures during each run. For temperature-controlled experiments, use `python3 tools/tune_kernel.py --build-only`, then explicitly `python3 tools/tune_kernel.py --allow-gpu`; see the [tuning audit](optimization-audit-2026-11-03.md). The tuning harness uses short bursts, cooldowns, a device-derived cutoff and telemetry-failure termination.
 

@@ -2,9 +2,9 @@
 
 This batch implements roadmap item6 and prepares two isolated experiments
 motivated by the promoted kernel's integer instruction profile. It does not
-automatically promote an optimization. Production settings and search
-checkpoints remain unchanged. The subsequent GPU run confirmed fused reduction
-as a measured winner; see the results below.
+automatically promote an optimization. The subsequent GPU run confirmed fused
+reduction as a measured winner, followed by an authorized production promotion;
+see the results below. Search checkpoints remain unchanged.
 
 The comparison baseline is the promoted separate hash implementation: cap96,
 H128/G4, block64, expanded SHA, RIPEMD unroll16, generic squaring and ordinary
@@ -150,3 +150,26 @@ cap96/H128/G4/block64 and ordinary multiplication. Column multiplication remains
 off. This run did not automatically replace the production executable or alter
 launcher settings. Short cooled bursts establish the comparison above; sustained
 thermal throughput remains a separate roadmap item.
+
+## Production promotion, 2026-11-08
+
+After the user requested continuation, `build-reg96` was configured with the
+winning flags, rebuilt, and passed all19 CPU CTest groups. To retain the exact
+identity already checked on GPU, the launcher-path executable was then atomically
+replaced with the verified `reduce-fused` experiment executable. Its SHA256 is:
+
+```text
+bcf4216978741adf268de8e6fa081c7b6d951acf76d38b69d50899c3f7f8a52d
+```
+
+CPU crypto self-tests passed on that exact executable. The launcher's dry run
+selects it under the existing shared checkpoint path. Both search checkpoint
+files retained their SHA256 identities; no search or GPU workloads were run
+during promotion. The previous production executable is retained locally at
+`runs/promotions/fused-reduction-20261108/previous-krackpot_native`; the same
+directory holds an ignored promotion record.
+
+Run `./run-krackpot.sh` as before. It now uses fused reduction, with the same
+separate hash, cap96/H128/G4/block64 and ordinary multiplication. The complete
+rebuild command is in [range controls and tuning](krackpot-native-ranges.md).
+Global CMake defaults and the explicit64-register baseline remain unchanged.
