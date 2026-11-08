@@ -8,8 +8,10 @@ All proposals below are hypotheses or engineering improvements, not promised
 speedups. The user authorized documenting the entire list and executing item1.
 The next authorized batch completes the CPU oracle work in item6 and prepares
 isolated multiplication/carry and reduction experiments related to items11–12;
-see [arithmetic experiments](arithmetic-experiments.md). GPU checks and speed
-comparisons for that batch remain pending. Other items remain deferred.
+see [arithmetic experiments](arithmetic-experiments.md). GPU checks passed for
+all three builds; fused reduction won with median paired gain8.20%, while
+column multiplication lost. Promotion remains separate from the experiment.
+Other items remain deferred.
 
 | # | Proposal | Purpose and decision gate |
 | --- | --- | --- |
@@ -18,7 +20,7 @@ comparisons for that batch remain pending. Other items remain deferred.
 | 3 | Sustainable throughput measurements | Measure keys searched under a controlled thermal limit, beyond two-second peaks. Do not change hardware clock, fan or power settings. |
 | 4 | Reproducible optimized build preset | Recreate the promoted configuration from a fresh checkout without relying on an ignored CMake cache. Keep an explicit baseline configuration. |
 | 5 | Benchmark confidence and efficiency | More balanced pairs for close outcomes; report clock/power variation and uncertainty. Reuse correctness results only for identical executable/vector identities and a compatible environment. |
-| 6 | Broader independent math tests | CPU implementation complete: 13,576 independent field/curve vectors across baseline and three arithmetic flag combinations. Matching GPU vector checks prepared; execution pending. See [arithmetic batch](arithmetic-experiments.md). |
+| 6 | Broader independent math tests | CPU checks passed across four arithmetic flag combinations; matching GPU field/curve, square/inverse, hash and pipeline checks passed for all three experiment builds. See [arithmetic batch](arithmetic-experiments.md). |
 | 7 | Full-batch and partial-tail specialization | Remove unnecessary boundary checks from complete batches while retaining exact clipping at range/exclusion boundaries. Require independent no-overrun and checkpoint tests. |
 | 8 | Finer function boundaries | Try selected SHA, RIPEMD, inversion and point-setup inlining boundaries. Inspect actual generated code, register/stack use and measured throughput. |
 | 9 | Retune geometry around the winner | Test selected register/batch/block alternatives with the separate hash function. Avoid an exhaustive grid and do not mistake earlier old-hash tests for measurements of every interaction. |

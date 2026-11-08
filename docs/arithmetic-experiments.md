@@ -2,8 +2,9 @@
 
 This batch implements roadmap item6 and prepares two isolated experiments
 motivated by the promoted kernel's integer instruction profile. It does not
-promote an optimization or establish a GPU speedup. Production settings and
-search checkpoints remain unchanged. GPU validation and measurements are pending.
+automatically promote an optimization. Production settings and search
+checkpoints remain unchanged. The subsequent GPU run confirmed fused reduction
+as a measured winner; see the results below.
 
 The comparison baseline is the promoted separate hash implementation: cap96,
 H128/G4, block64, expanded SHA, RIPEMD unroll16, generic squaring and ordinary
@@ -117,3 +118,35 @@ Baseline and column multiplication use4576 stack bytes; fused reduction uses
 correctness results. The existing production executable and both local Puzzle71
 checkpoints retained identical bytes throughout preparation. No GPU workloads
 were executed.
+
+## GPU results, 2026-11-08
+
+The user ran the guarded suite on AC. Saved evidence is local at
+`runs/arithmetic-suite/run-20261108T140859.404930Z/report.json`.
+The report completed without errors:28 validated actions, with sampled peak
+74.53°C below the85°C cutoff. All three configurations passed1,284 independent
+hash vectors,20,808 square/inverse vectors,13,576 field/curve vectors and the
+GPU pipeline self-test.
+
+| Candidate | Screening paired gains | Confirmation paired gains | Decision |
+| --- | --- | --- | --- |
+| Column multiplication | −26.12%, −17.76% | Not run | Reject this implementation |
+| Fused reduction | +9.86%, +0.18% | +5.69%, +12.70%, +10.72%, +0.63% | Qualifies; median paired gain +8.20% |
+
+Fused reduction's confirmation throughput was959.88–996.90 Mkeys/s, versus
+884.56–953.87 Mkeys/s for the separate-hash baseline. All four confirmation
+pairs improved, although the spread is substantial and one gain was only0.63%.
+The8.20% figure is the median of paired percentage gains, not a guarantee of
+sustained throughput or equal improvement in every operating condition.
+
+Baseline → fused reduction → baseline checkpoint continuation passed, with
+1,655,713,632,1,844,130,404 and1,600,429,628 keys committed respectively.
+The controller verified saved seed/order and exact committed-count increments
+across the executable changes. No combination was built because only one
+candidate qualified.
+
+Recommendation: promote fused reduction while retaining the separate hash,
+cap96/H128/G4/block64 and ordinary multiplication. Column multiplication remains
+off. This run did not automatically replace the production executable or alter
+launcher settings. Short cooled bursts establish the comparison above; sustained
+thermal throughput remains a separate roadmap item.
