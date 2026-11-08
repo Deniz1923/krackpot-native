@@ -195,4 +195,16 @@ class SuiteTests(unittest.TestCase):
             source.write_text('original');binary.write_bytes(b'changed')
             with self.assertRaisesRegex(ValueError,'artifact'):m.validate_manifest(root,data)
 
+    def test_boundary_batch_changes_one_function_and_preserves_promoted_settings(self):
+        configs=module().candidates('boundaries');base=configs[0]['flags']
+        self.assertEqual(len(configs),4)
+        self.assertEqual(base['KRACKPOT_HASH_NOINLINE'],'ON')
+        self.assertEqual(base['KRACKPOT_REDUCE_FUSED'],'ON')
+        self.assertEqual(base['KRACKPOT_MAX_REGISTERS'],'96')
+        self.assertEqual(base['KRACKPOT_BATCHES_PER_THREAD'],'4')
+        for c,knob in zip(configs[1:],('KRACKPOT_SHA_NOINLINE','KRACKPOT_RIPEMD_NOINLINE','KRACKPOT_INVERSE_NOINLINE')):
+            self.assertEqual({k for k,v in c['flags'].items() if v!=base[k]},{knob})
+            self.assertEqual(c['flags'][knob],'ON')
+            self.assertEqual(c['build_tag'],'boundaries-'+c['name'])
+
 if __name__=='__main__':unittest.main()

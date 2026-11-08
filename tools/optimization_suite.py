@@ -25,7 +25,8 @@ DEFAULTS=dict(KRACKPOT_MAX_REGISTERS='96',KRACKPOT_BATCH_HALF='128',
               KRACKPOT_BATCHES_PER_THREAD='4',KRACKPOT_SPECIALIZED_SQUARE='OFF',
               KRACKPOT_SHA_VARIANT='0',KRACKPOT_RIPEMD_UNROLL='16',
               KRACKPOT_HASH_NOINLINE='OFF',KRACKPOT_MUL_COMPACT='OFF',KRACKPOT_BLOCK_SIZE='64',
-              KRACKPOT_MUL_COLUMN='OFF',KRACKPOT_REDUCE_FUSED='OFF')
+              KRACKPOT_MUL_COLUMN='OFF',KRACKPOT_REDUCE_FUSED='OFF',
+              KRACKPOT_SHA_NOINLINE='OFF',KRACKPOT_RIPEMD_NOINLINE='OFF',KRACKPOT_INVERSE_NOINLINE='OFF')
 
 def now():return datetime.datetime.now(datetime.timezone.utc).isoformat()
 def file_hash(path):return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -40,6 +41,12 @@ def source_fingerprint(root):
     return h.hexdigest()
 
 def candidates(batch='original'):
+    if batch=='boundaries':
+        defaults=DEFAULTS|dict(KRACKPOT_HASH_NOINLINE='ON',KRACKPOT_REDUCE_FUSED='ON')
+        variants=[('baseline',{}),('sha-noinline',dict(KRACKPOT_SHA_NOINLINE='ON')),
+                  ('ripemd-noinline',dict(KRACKPOT_RIPEMD_NOINLINE='ON')),
+                  ('inverse-noinline',dict(KRACKPOT_INVERSE_NOINLINE='ON'))]
+        return [dict(name=n,build_tag='boundaries-'+n,flags=defaults|f) for n,f in variants]
     if batch=='geometry':
         defaults=DEFAULTS|dict(KRACKPOT_HASH_NOINLINE='ON',KRACKPOT_REDUCE_FUSED='ON')
         variants=[('baseline',{}),('reg80',dict(KRACKPOT_MAX_REGISTERS='80')),
@@ -290,7 +297,7 @@ def main():
     modes=parser.add_mutually_exclusive_group(required=True)
     modes.add_argument('--plan',action='store_true');modes.add_argument('--prepare',action='store_true')
     modes.add_argument('--run',action='store_true');modes.add_argument('--resume',type=Path)
-    parser.add_argument('--batch',choices=('original','arithmetic','geometry'),default='original')
+    parser.add_argument('--batch',choices=('original','arithmetic','geometry','boundaries'),default='original')
     parser.add_argument('--allow-gpu',action='store_true');args=parser.parse_args()
     prepared_path=PREPARED if args.batch=='original' else ROOT/f'runs/{args.batch}-suite/prepared.json'
     if args.plan:

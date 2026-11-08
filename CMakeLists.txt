@@ -12,6 +12,9 @@ set(CMAKE_CUDA_ARCHITECTURES "89" CACHE STRING "CUDA architectures")
 find_package(CUDAToolkit REQUIRED)
 option(KRACKPOT_SPECIALIZED_SQUARE "Experimental symmetric field squaring" OFF)
 option(KRACKPOT_HASH_NOINLINE "Experimental separate hash function" OFF)
+option(KRACKPOT_SHA_NOINLINE "Experimental separate SHA device function" OFF)
+option(KRACKPOT_RIPEMD_NOINLINE "Experimental separate RIPEMD device function" OFF)
+option(KRACKPOT_INVERSE_NOINLINE "Experimental separate field inversion device function" OFF)
 option(KRACKPOT_MUL_COMPACT "Experimental compact multiplication loops" OFF)
 option(KRACKPOT_MUL_COLUMN "Experimental column-wise full multiplication" OFF)
 option(KRACKPOT_REDUCE_FUSED "Experimental fused first reduction fold" OFF)
@@ -59,6 +62,9 @@ set(EXPERIMENT_DEFINITIONS
     KRACKPOT_SHA_VARIANT=${KRACKPOT_SHA_VARIANT}
     KRACKPOT_RIPEMD_UNROLL=${KRACKPOT_RIPEMD_UNROLL}
     KRACKPOT_HASH_NOINLINE=$<BOOL:${KRACKPOT_HASH_NOINLINE}>
+    KRACKPOT_SHA_NOINLINE=$<BOOL:${KRACKPOT_SHA_NOINLINE}>
+    KRACKPOT_RIPEMD_NOINLINE=$<BOOL:${KRACKPOT_RIPEMD_NOINLINE}>
+    KRACKPOT_INVERSE_NOINLINE=$<BOOL:${KRACKPOT_INVERSE_NOINLINE}>
     KRACKPOT_MUL_COMPACT=$<BOOL:${KRACKPOT_MUL_COMPACT}>
     KRACKPOT_MUL_COLUMN=$<BOOL:${KRACKPOT_MUL_COLUMN}>
     KRACKPOT_REDUCE_FUSED=$<BOOL:${KRACKPOT_REDUCE_FUSED}>

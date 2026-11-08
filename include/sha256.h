@@ -146,7 +146,12 @@ __device__ void sha256_pubkey33_rolling(const uint32_t w[9],uint32_t out[8]) {
     out[6]=0x1f83d9abu+g;out[7]=0x5be0cd19u+h;
 }
 
-__device__ void sha256_pubkey33(const uint32_t w[9],uint32_t out[8]) {
+#if defined(__CUDACC__) && KRACKPOT_SHA_NOINLINE
+__device__ __noinline__
+#else
+__device__
+#endif
+void sha256_pubkey33(const uint32_t w[9],uint32_t out[8]) {
     #if KRACKPOT_SHA_VARIANT == 0
     sha256_pubkey33_expanded(w,out);
     #else

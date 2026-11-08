@@ -58,7 +58,12 @@ __device__ __forceinline__ uint32_t rmF(uint32_t j, uint32_t x, uint32_t y, uint
 }
 
 // RIPEMD-160 of 32-byte SHA-256 output (packed LE into 8 words)
-__device__ void ripemd160_sha32(const uint32_t m[8], uint32_t out[5]) {
+#if defined(__CUDACC__) && KRACKPOT_RIPEMD_NOINLINE
+__device__ __noinline__
+#else
+__device__
+#endif
+void ripemd160_sha32(const uint32_t m[8], uint32_t out[5]) {
     uint32_t X[16];
     
     // Load 8 words (32 bytes) - already little-endian

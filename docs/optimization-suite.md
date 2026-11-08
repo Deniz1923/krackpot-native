@@ -9,8 +9,9 @@ GPU suite, confirmed winners, direct comparison and checkpoint checks.
 
 Later batches have their own baselines and manifests: the
 [arithmetic experiments](arithmetic-experiments.md) and
-[geometry around fused reduction](geometry-experiments-2026-11-08.md).
-Select them using `--batch arithmetic` or `--batch geometry` with the Python
+[geometry around fused reduction](geometry-experiments-2026-11-08.md), and
+[function boundaries](function-boundary-experiments-2026-11-08.md).
+Select them using `--batch arithmetic`, `--batch geometry` or `--batch boundaries` with the Python
 suite's `--plan`, `--prepare` and explicitly authorized `--run --allow-gpu` modes.
 
 ## Commands

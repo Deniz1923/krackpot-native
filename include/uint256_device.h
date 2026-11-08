@@ -348,7 +348,12 @@ static __device__ void fp_sqr_n(uint256_t *a, uint32_t n) {
  * a^(p-2) via the 15-step addition chain used by libsecp256k1's field
  * inverse.  Verified against p-2 with big-integer arithmetic.
  */
-static __device__ void fp_inv(const uint256_t *a, uint256_t *r) {
+#if defined(__CUDACC__) && KRACKPOT_INVERSE_NOINLINE
+static __device__ __noinline__
+#else
+static __device__
+#endif
+void fp_inv(const uint256_t *a, uint256_t *r) {
     static const uint32_t N[15] = {1, 1, 3, 3, 2, 11, 22, 44, 88, 44, 3, 23, 5, 3, 2};
     static const uint32_t M[15] = {0, 0, 2, 2, 1, 3, 4, 5, 6, 5, 2, 4, 0, 1, 0};
     static const uint32_t ST[15] = {1, 2, 7, 7, 3, 4, 5, 6, 7, 7, 7, 7, 7, 7, 7};
