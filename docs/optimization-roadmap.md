@@ -48,6 +48,12 @@ against the old baseline but lost directly to the promoted separate hash.
 Their combination also lost directly to separate hash alone. A first symmetric
 Comba square was correct but slower; its source option remains off.
 
+The [new hash scheduling batch](hash-scheduling-experiments-2026-11-15.md) tested
+pre-added SHA constants, explicit SHA PTX rounds and paired RIPEMD scheduling
+against the promoted PTX multiplier. All passed expanded independent hash
+checks; none qualified. SHA PTX's screening gain failed confirmation (median
++0.30%, two winning and two losing pairs). Production was retained.
+
 The CPU checkpoint audit found and fixed completed-dispatch loss on graceful
 stop and checkpoint symlink aliases. It exercised600 randomized cases,
 266,799 simulated batches and26,230 save/crash restarts. A later independent

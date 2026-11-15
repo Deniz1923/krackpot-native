@@ -10,6 +10,13 @@
 #error Unsupported SHA variant
 #endif
 
+#ifndef KRACKPOT_SHA_SCHEDULE
+#define KRACKPOT_SHA_SCHEDULE 0
+#endif
+#if KRACKPOT_SHA_SCHEDULE < 0 || KRACKPOT_SHA_SCHEDULE > 2 || (KRACKPOT_SHA_SCHEDULE && KRACKPOT_SHA_VARIANT)
+#error Unsupported SHA schedule configuration
+#endif
+
 // SHA-256 constants (device-visible; this header is CUDA-only)
 __device__ __constant__ uint32_t SHA256_K[64] = {
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5,
@@ -82,6 +89,10 @@ __device__ void sha256_pubkey33_expanded(const uint32_t w[9], uint32_t out[8]) {
     for (int i = 16; i < 64; i++) {
         W[i] = W[i-16] + sha256_gamma0(W[i-15]) + W[i-7] + sha256_gamma1(W[i-2]);
     }
+    #if KRACKPOT_SHA_SCHEDULE
+    #pragma unroll
+    for (int i = 0; i < 64; i++) W[i] += SHA256_K[i];
+    #endif
     
     // Initial state
     uint32_t a = 0x6a09e667, b = 0xbb67ae85, c = 0x3c6ef372, d = 0xa54ff53a;
@@ -90,9 +101,35 @@ __device__ void sha256_pubkey33_expanded(const uint32_t w[9], uint32_t out[8]) {
     // 64 rounds
     #pragma unroll
     for (int i = 0; i < 64; i++) {
+        #if defined(__CUDA_ARCH__) && KRACKPOT_SHA_SCHEDULE == 2
+        uint32_t next_a, next_e;
+        /* Interleave the independent sigma paths; consume inputs before outputs. */
+        asm("{ .reg .u32 x0,x1,x2,x3,x4,x5,s0,s1,ch,maj,p,q,r;\n\t"
+            "shf.r.wrap.b32 x0, %2, %2, 2;\n\t"
+            "shf.r.wrap.b32 x1, %6, %6, 6;\n\t"
+            "shf.r.wrap.b32 x2, %2, %2, 13;\n\t"
+            "shf.r.wrap.b32 x3, %6, %6, 11;\n\t"
+            "shf.r.wrap.b32 x4, %2, %2, 22;\n\t"
+            "shf.r.wrap.b32 x5, %6, %6, 25;\n\t"
+            "lop3.b32 s0, x0,x2,x4, 0x96;\n\t"
+            "lop3.b32 s1, x1,x3,x5, 0x96;\n\t"
+            "lop3.b32 ch, %6,%7,%8, 0xca;\n\t"
+            "lop3.b32 maj, %2,%3,%4, 0xe8;\n\t"
+            "add.u32 p, %9,%10; add.u32 q, s1,ch;\n\t"
+            "add.u32 p, p,q; add.u32 q, s0,maj;\n\t"
+            "add.u32 r, %5,p; add.u32 p, p,q;\n\t"
+            "mov.b32 %0,p; mov.b32 %1,r; }"
+            : "=r"(next_a), "=r"(next_e)
+            : "r"(a), "r"(b), "r"(c), "r"(d), "r"(e), "r"(f), "r"(g), "r"(h), "r"(W[i]));
+        h=g; g=f; f=e; e=next_e; d=c; c=b; b=a; a=next_a;
+        #else
         uint32_t S1 = sha256_sigma1(e);
         uint32_t ch = sha256_ch(e, f, g);
+        #if KRACKPOT_SHA_SCHEDULE
+        uint32_t t1 = (h + W[i]) + (S1 + ch);
+        #else
         uint32_t t1 = h + S1 + ch + SHA256_K[i] + W[i];
+        #endif
         uint32_t S0 = sha256_sigma0(a);
         uint32_t maj = sha256_maj(a, b, c);
         uint32_t t2 = S0 + maj;
@@ -101,6 +138,7 @@ __device__ void sha256_pubkey33_expanded(const uint32_t w[9], uint32_t out[8]) {
         e = d + t1;
         d = c; c = b; b = a;
         a = t1 + t2;
+        #endif
     }
     
     out[0] = 0x6a09e667 + a;

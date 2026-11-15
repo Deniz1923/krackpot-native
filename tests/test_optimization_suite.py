@@ -219,4 +219,14 @@ class SuiteTests(unittest.TestCase):
             self.assertEqual(c['flags']['KRACKPOT_MUL_COLUMN'],'OFF')
             self.assertEqual(c['flags']['KRACKPOT_MUL_COMPACT'],'OFF')
 
+    def test_hash_scheduling_batch_keeps_ptx_winner_and_isolates_changes(self):
+        configs=module().candidates('hash-scheduling');base=configs[0]['flags']
+        self.assertEqual([c['name'] for c in configs],['baseline','sha-preadd','sha-ptx','ripemd-paired'])
+        self.assertEqual(base['KRACKPOT_MUL_PTX'],'3')
+        self.assertEqual(base['KRACKPOT_REDUCE_FUSED'],'ON')
+        self.assertEqual(base['KRACKPOT_HASH_NOINLINE'],'ON')
+        self.assertEqual(base['KRACKPOT_SHA_VARIANT'],'0')
+        for c,knob in zip(configs[1:],['KRACKPOT_SHA_SCHEDULE']*2+['KRACKPOT_RIPEMD_SCHEDULE']):
+            self.assertEqual({k for k,v in c['flags'].items() if v!=base[k]},{knob})
+
 if __name__=='__main__':unittest.main()

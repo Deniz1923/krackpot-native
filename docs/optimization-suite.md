@@ -13,6 +13,8 @@ Later batches have their own baselines and manifests: the
 [function boundaries](function-boundary-experiments-2026-11-08.md).
 The [multiplication PTX batch](multiplication-ptx-experiments-2026-11-15.md) uses
 `--batch mul-ptx` and a larger independent multiplication vector set.
+The [hash-scheduling batch](hash-scheduling-experiments-2026-11-15.md) uses
+`--batch hash-scheduling`, the promoted PTX baseline, and expanded hash vectors.
 Select them using `--batch arithmetic`, `--batch geometry` or `--batch boundaries` with the Python
 suite's `--plan`, `--prepare` and explicitly authorized `--run --allow-gpu` modes.
 

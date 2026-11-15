@@ -9,16 +9,16 @@ import tempfile
 
 ROOT=Path(__file__).resolve().parents[1]
 
-def messages():
+def messages(random_messages=1024):
     values=[bytes([prefix])+bytes([fill])*32 for prefix in (2,3) for fill in (0,255)]
     for bit in range(256):
         values.append(bytes([2+(bit%2)])+(1<<bit).to_bytes(32,'big'))
     rng=random.Random(0x5348413136)
-    values.extend(bytes([2+(i%2)])+rng.randbytes(32) for i in range(1024))
+    values.extend(bytes([2+(i%2)])+rng.randbytes(32) for i in range(random_messages))
     return values
 
-def vectors(path):
-    values=messages()
+def vectors(path,random_messages=1024):
+    values=messages(random_messages=random_messages)
     with path.open('wb') as f:
         f.write(struct.pack('<I',len(values)))
         for message in values:
@@ -28,6 +28,8 @@ def vectors(path):
     return len(values)
 
 def main():
+    a,b,c=0xf0,0xcc,0xaa
+    assert a^b^c==0x96 and ((a&b)^(~a&c))==0xca and ((a&b)^(a&c)^(b&c))==0xe8
     with tempfile.TemporaryDirectory(prefix='krackpot-hash-cpu-') as d:
         folder=Path(d);source=folder/'hash.cpp'
         source.write_text('''
@@ -49,25 +51,27 @@ extern "C" void direct_rolling(const uint32_t *input,uint32_t *sha) {
 #endif
 ''')
         count=0;pointer=ctypes.POINTER(ctypes.c_uint32)
-        for variant in (0,1,2):
-            for unroll in (16,4):
-                libpath=folder/f'hash-{variant}-{unroll}.so'
-                subprocess.run(['c++','-O2','-shared','-fPIC','-I'+str(ROOT/'include'),
-                                f'-DKRACKPOT_SHA_VARIANT={variant}',f'-DKRACKPOT_RIPEMD_UNROLL={unroll}',
-                                str(source),'-o',str(libpath)],check=True)
-                lib=ctypes.CDLL(str(libpath));lib.check_hash.argtypes=[pointer]*3
-                if variant:lib.direct_rolling.argtypes=[pointer]*2
-                for message in messages():
-                    words=(ctypes.c_uint32*9)(*struct.unpack('>9I',message+b'\0'*3))
-                    sha=(ctypes.c_uint32*8)();rm=(ctypes.c_uint32*5)()
-                    lib.check_hash(words,sha,rm)
-                    expected=hashlib.sha256(message).digest()
-                    assert struct.pack('>8I',*sha)==expected,(variant,unroll,'sha')
-                    assert struct.pack('<5I',*rm)==hashlib.new('ripemd160',expected).digest(),(variant,unroll,'ripemd')
-                    if variant:
-                        lib.direct_rolling(words,sha)
-                        assert struct.pack('>8I',*sha)==expected,'direct rolling'
-                    count+=1
-        print(f'{count:,} SHA-256/HASH160 checks passed across all six hash configurations')
+        configs=[(v,u,0,0) for v in (0,1,2) for u in (16,4)]
+        configs += [(0,16,s,r) for s,r in ((1,0),(2,0),(0,1),(1,1),(2,1))]
+        for variant,unroll,sha_schedule,rm_schedule in configs:
+            libpath=folder/f'hash-{variant}-{unroll}-{sha_schedule}-{rm_schedule}.so'
+            subprocess.run(['c++','-O2','-shared','-fPIC','-I'+str(ROOT/'include'),
+                            f'-DKRACKPOT_SHA_VARIANT={variant}',f'-DKRACKPOT_RIPEMD_UNROLL={unroll}',
+                            f'-DKRACKPOT_SHA_SCHEDULE={sha_schedule}',f'-DKRACKPOT_RIPEMD_SCHEDULE={rm_schedule}',
+                            str(source),'-o',str(libpath)],check=True)
+            lib=ctypes.CDLL(str(libpath));lib.check_hash.argtypes=[pointer]*3
+            if variant:lib.direct_rolling.argtypes=[pointer]*2
+            for message in messages():
+                words=(ctypes.c_uint32*9)(*struct.unpack('>9I',message+b'\0'*3))
+                sha=(ctypes.c_uint32*8)();rm=(ctypes.c_uint32*5)()
+                lib.check_hash(words,sha,rm)
+                expected=hashlib.sha256(message).digest()
+                assert struct.pack('>8I',*sha)==expected,(variant,unroll,sha_schedule,rm_schedule,'sha')
+                assert struct.pack('<5I',*rm)==hashlib.new('ripemd160',expected).digest(),(variant,unroll,sha_schedule,rm_schedule,'ripemd')
+                if variant:
+                    lib.direct_rolling(words,sha)
+                    assert struct.pack('>8I',*sha)==expected,'direct rolling'
+                count+=1
+        print(f'{count:,} SHA-256/HASH160 checks passed across {len(configs)} hash configurations')
 
 if __name__=='__main__':main()

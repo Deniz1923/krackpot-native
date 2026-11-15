@@ -3,6 +3,13 @@
 
 #include <stdint.h>
 
+#ifndef KRACKPOT_RIPEMD_SCHEDULE
+#define KRACKPOT_RIPEMD_SCHEDULE 0
+#endif
+#if KRACKPOT_RIPEMD_SCHEDULE < 0 || KRACKPOT_RIPEMD_SCHEDULE > 1
+#error Unsupported RIPEMD schedule
+#endif
+
 #if defined(KRACKPOT_RIPEMD_UNROLL) && KRACKPOT_RIPEMD_UNROLL == 4
 #define KRACKPOT_RM_ROUNDS _Pragma("unroll 4")
 #else
@@ -80,6 +87,20 @@ void ripemd160_sha32(const uint32_t m[8], uint32_t out[5]) {
     uint32_t A = 0x67452301, B = 0xEFCDAB89, C = 0x98BADCFE, D = 0x10325476, E = 0xC3D2E1F0;
     uint32_t Ap = A, Bp = B, Cp = C, Dp = D, Ep = E;
     uint32_t T, Tp;
+
+    #if KRACKPOT_RIPEMD_SCHEDULE
+    constexpr uint32_t KL[5]={0u,0x5a827999u,0x6ed9eba1u,0x8f1bbcdcu,0xa953fd4eu};
+    constexpr uint32_t KR[5]={0x50a28be6u,0x5c4dd124u,0x6d703ef3u,0x7a6d76e9u,0u};
+    KRACKPOT_RM_ROUNDS
+    for (int j = 0; j < 80; j++) {
+        uint32_t left = A + (X[RM_R_L[j]] + KL[j/16]);
+        uint32_t right = Ap + (X[RM_R_R[j]] + KR[j/16]);
+        T = rotl32(left + rmF(j,B,C,D), RM_S_L[j]) + E;
+        Tp = rotl32(right + rmF(79-j,Bp,Cp,Dp), RM_S_R[j]) + Ep;
+        A = E; E = D; D = rotl32(C,10); C = B; B = T;
+        Ap = Ep; Ep = Dp; Dp = rotl32(Cp,10); Cp = Bp; Bp = Tp;
+    }
+    #else
     
     // Round 1: j=0..15
     // Left: f1 = x^y^z, K=0; Right: f5 = x^(y|~z), K=0x50A28BE6
@@ -136,6 +157,7 @@ void ripemd160_sha32(const uint32_t m[8], uint32_t out[5]) {
         Ap = Ep; Ep = Dp; Dp = rotl32(Cp, 10); Cp = Bp; Bp = Tp;
     }
     
+    #endif
     // Finalization (state rotated by 1)
     out[0] = 0xEFCDAB89 + C + Dp;
     out[1] = 0x98BADCFE + D + Ep;
