@@ -15,6 +15,8 @@ The [multiplication PTX batch](multiplication-ptx-experiments-2026-11-15.md) use
 `--batch mul-ptx` and a larger independent multiplication vector set.
 The [hash-scheduling batch](hash-scheduling-experiments-2026-11-15.md) uses
 `--batch hash-scheduling`, the promoted PTX baseline, and expanded hash vectors.
+The [paired-point batch](paired-point-experiment-2026-11-15.md) uses
+`--batch point-pairs` and independent positive/negative pair vectors.
 Select them using `--batch arithmetic`, `--batch geometry` or `--batch boundaries` with the Python
 suite's `--plan`, `--prepare` and explicitly authorized `--run --allow-gpu` modes.
 

@@ -12,6 +12,7 @@ set(CMAKE_CUDA_ARCHITECTURES "89" CACHE STRING "CUDA architectures")
 find_package(CUDAToolkit REQUIRED)
 option(KRACKPOT_SPECIALIZED_SQUARE "Experimental symmetric field squaring" OFF)
 option(KRACKPOT_HASH_NOINLINE "Experimental separate hash function" OFF)
+option(KRACKPOT_POINT_SHARED "Experimental paired-point coordinate sum and negative centre sharing" OFF)
 option(KRACKPOT_SHA_NOINLINE "Experimental separate SHA device function" OFF)
 option(KRACKPOT_RIPEMD_NOINLINE "Experimental separate RIPEMD device function" OFF)
 option(KRACKPOT_INVERSE_NOINLINE "Experimental separate field inversion device function" OFF)
@@ -79,6 +80,7 @@ set(EXPERIMENT_DEFINITIONS
     KRACKPOT_RIPEMD_SCHEDULE=${KRACKPOT_RIPEMD_SCHEDULE}
     KRACKPOT_RIPEMD_UNROLL=${KRACKPOT_RIPEMD_UNROLL}
     KRACKPOT_HASH_NOINLINE=$<BOOL:${KRACKPOT_HASH_NOINLINE}>
+    KRACKPOT_POINT_SHARED=$<BOOL:${KRACKPOT_POINT_SHARED}>
     KRACKPOT_SHA_NOINLINE=$<BOOL:${KRACKPOT_SHA_NOINLINE}>
     KRACKPOT_RIPEMD_NOINLINE=$<BOOL:${KRACKPOT_RIPEMD_NOINLINE}>
     KRACKPOT_INVERSE_NOINLINE=$<BOOL:${KRACKPOT_INVERSE_NOINLINE}>

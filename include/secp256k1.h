@@ -139,20 +139,27 @@ __device__ void point_add_mixed(const jacobian_point_t *p1,
  *   X3 = lambda^2 - Px - Qx
  *   Y3 = lambda*(Px - X3) - Py
  */
-__device__ void affine_add_with_lambda(const uint256_t *px, const uint256_t *py,
-                                       const uint256_t *qx,
+__device__ __forceinline__ void affine_add_with_sum(const uint256_t *px, const uint256_t *py,
+                                       const uint256_t *sum_x,
                                        const uint256_t *lambda,
                                        uint256_t *rx, uint256_t *ry) {
-    uint256_t sum_x, x3, y3;
-    fp_add(px, qx, &sum_x);
+    uint256_t x3, y3;
     fp_sqr(lambda, &x3);
-    fp_sub(&x3, &sum_x, &x3);
+    fp_sub(&x3, sum_x, &x3);
     fp_sub(px, &x3, &y3);
     fp_mul(lambda, &y3, &y3);
     fp_sub(&y3, py, &y3);
 
     *rx = x3;
     *ry = y3;
+}
+
+__device__ void affine_add_with_lambda(const uint256_t *px, const uint256_t *py,
+                                       const uint256_t *qx, const uint256_t *lambda,
+                                       uint256_t *rx, uint256_t *ry) {
+    uint256_t sum_x;
+    fp_add(px, qx, &sum_x);
+    affine_add_with_sum(px,py,&sum_x,lambda,rx,ry);
 }
 
 #endif /* SECP256K1_H */

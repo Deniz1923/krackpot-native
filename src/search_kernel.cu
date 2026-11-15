@@ -133,6 +133,10 @@ static __global__ void search_kernel(const uint256_t *base_x,
 
         if (c < S) check_point(t, c, &px, &py, target_pkh, found_count, results);
 
+        #if KRACKPOT_POINT_SHARED
+        uint256_t neg_py;
+        fp_neg(&py, &neg_py);
+        #endif
         for (int i = 0; i < BATCH_HALF; i++) {
             const uint256_t *inv = &A[i];
             const uint256_t *gx = &kg_table_x[i];
@@ -147,16 +151,24 @@ static __global__ void search_kernel(const uint256_t *base_x,
                     fp_sub(gy, &py, &num);
                     offset = c + 1u + (uint32_t)i;
                 } else {
+                    #if KRACKPOT_POINT_SHARED
+                    fp_sub(&neg_py, gy, &num);
+                    #else
                     uint256_t neg_gy;
                     fp_neg(gy, &neg_gy);
                     fp_sub(&neg_gy, &py, &num);
+                    #endif
                     offset = c - 1u - (uint32_t)i;
                 }
 
                 if (offset < S) {
                     uint256_t lam, x3, y3;
                     fp_mul(&num, inv, &lam);
+                    #if KRACKPOT_POINT_SHARED
+                    affine_add_with_sum(&px, &py, &sum_x, &lam, &x3, &y3);
+                    #else
                     affine_add_with_lambda(&px, &py, gx, &lam, &x3, &y3);
+                    #endif
                     check_point(t, offset, &x3, &y3, target_pkh,
                                 found_count, results);
                 }

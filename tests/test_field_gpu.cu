@@ -19,7 +19,7 @@ int main(int argc,char **argv) {
     std::vector<field_vector> input(count);std::vector<field_result> output(count);
     bool valid=std::fread(input.data(),sizeof(field_vector),count,file)==count && std::fgetc(file)==EOF && !std::ferror(file);
     std::fclose(file);if(!valid)return 2;
-    for(const auto &v:input)if(v.kind>1)return 2;
+    for(const auto &v:input)if(v.kind>2)return 2;
     field_vector *device_in=nullptr;field_result *device_out=nullptr;
     cudaError_t error=cudaMalloc(&device_in,count*sizeof(field_vector));
     if(error==cudaSuccess)error=cudaMalloc(&device_out,count*sizeof(field_result));

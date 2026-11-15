@@ -27,7 +27,7 @@ DEFAULTS=dict(KRACKPOT_MAX_REGISTERS='96',KRACKPOT_BATCH_HALF='128',
               KRACKPOT_HASH_NOINLINE='OFF',KRACKPOT_MUL_COMPACT='OFF',KRACKPOT_BLOCK_SIZE='64',
               KRACKPOT_MUL_COLUMN='OFF',KRACKPOT_REDUCE_FUSED='OFF',KRACKPOT_MUL_PTX='0',
               KRACKPOT_SHA_NOINLINE='OFF',KRACKPOT_RIPEMD_NOINLINE='OFF',KRACKPOT_INVERSE_NOINLINE='OFF',
-              KRACKPOT_SHA_SCHEDULE='0',KRACKPOT_RIPEMD_SCHEDULE='0')
+              KRACKPOT_SHA_SCHEDULE='0',KRACKPOT_RIPEMD_SCHEDULE='0',KRACKPOT_POINT_SHARED='OFF')
 
 def now():return datetime.datetime.now(datetime.timezone.utc).isoformat()
 def file_hash(path):return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -42,6 +42,10 @@ def source_fingerprint(root):
     return h.hexdigest()
 
 def candidates(batch='original'):
+    if batch=='point-pairs':
+        defaults=DEFAULTS|dict(KRACKPOT_HASH_NOINLINE='ON',KRACKPOT_REDUCE_FUSED='ON',KRACKPOT_MUL_PTX='3')
+        return [dict(name=n,build_tag='point-pairs-'+n,flags=defaults|f) for n,f in
+                [('baseline',{}),('shared-inputs',dict(KRACKPOT_POINT_SHARED='ON'))]]
     if batch=='hash-scheduling':
         defaults=DEFAULTS|dict(KRACKPOT_HASH_NOINLINE='ON',KRACKPOT_REDUCE_FUSED='ON',KRACKPOT_MUL_PTX='3')
         return [dict(name=n,build_tag='hash-scheduling-'+n,flags=defaults|f) for n,f in
@@ -310,7 +314,7 @@ def main():
     modes=parser.add_mutually_exclusive_group(required=True)
     modes.add_argument('--plan',action='store_true');modes.add_argument('--prepare',action='store_true')
     modes.add_argument('--run',action='store_true');modes.add_argument('--resume',type=Path)
-    parser.add_argument('--batch',choices=('original','arithmetic','geometry','boundaries','mul-ptx','hash-scheduling'),default='original')
+    parser.add_argument('--batch',choices=('original','arithmetic','geometry','boundaries','mul-ptx','hash-scheduling','point-pairs'),default='original')
     parser.add_argument('--allow-gpu',action='store_true');args=parser.parse_args()
     prepared_path=PREPARED if args.batch=='original' else ROOT/f'runs/{args.batch}-suite/prepared.json'
     if args.plan:

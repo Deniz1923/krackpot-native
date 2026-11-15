@@ -62,6 +62,13 @@ def records(random_pairs=12000):
             expected=affine(add(a,a))+affine(add(a,b))
             general=affine(add(a,b) if a and a[0]!=b[0] else None)
             yield [1]+inp+expected*2+general*2+[0]*2
+    for a in points[1:]:
+        for b in (G,points[rng.randrange(1,len(points))]):
+            if a[0]==b[0]:continue
+            plus=add(a,b);minus=add(a,(b[0],-b[1]%P))
+            expected=words(plus[0])+words(plus[1])+[0]+words(minus[0])+words(minus[1])+[0]
+            inp=words(a[0])+words(a[1])+words(b[0])+words(b[1])+[0]*8
+            yield [2]+inp+expected*2+[0]*36
 
 def vectors(path,random_pairs=12000):
     rows=list(records(random_pairs=random_pairs))
@@ -81,11 +88,11 @@ def main():
 #include "field_vectors.h"
 extern "C" void evaluate(const field_vector *v,uint32_t *r){evaluate_field(v,r);}
 ''')
-        for name,mul,reduce in [('baseline',0,0),('column',1,0),('fused',0,1),('combined',1,1)]:
+        for name,mul,reduce,shared in [('baseline',0,0,0),('column',1,0,0),('fused',0,1,0),('combined',1,1,0),('shared-pair',0,1,1)]:
             binary=folder/(name+'.so')
             subprocess.run(['c++','-O2','-std=c++17','-shared','-fPIC','-I'+str(ROOT/'include'),
                             '-I'+str(ROOT/'tests'),f'-DKRACKPOT_MUL_COLUMN={mul}',
-                            f'-DKRACKPOT_REDUCE_FUSED={reduce}',str(source),'-o',str(binary)],check=True)
+                            f'-DKRACKPOT_REDUCE_FUSED={reduce}',f'-DKRACKPOT_POINT_SHARED={shared}',str(source),'-o',str(binary)],check=True)
             lib=ctypes.CDLL(str(binary));lib.evaluate.argtypes=[ctypes.POINTER(ctypes.c_uint32)]*2
             lib.evaluate.restype=None
             for i,row in enumerate(rows):

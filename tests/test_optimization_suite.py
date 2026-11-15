@@ -229,4 +229,14 @@ class SuiteTests(unittest.TestCase):
         for c,knob in zip(configs[1:],['KRACKPOT_SHA_SCHEDULE']*2+['KRACKPOT_RIPEMD_SCHEDULE']):
             self.assertEqual({k for k,v in c['flags'].items() if v!=base[k]},{knob})
 
+    def test_pair_batch_preserves_winner_and_only_shares_point_inputs(self):
+        configs=module().candidates('point-pairs');base=configs[0]['flags']
+        self.assertEqual([c['name'] for c in configs],['baseline','shared-inputs'])
+        self.assertEqual(base['KRACKPOT_MUL_PTX'],'3')
+        self.assertEqual(base['KRACKPOT_REDUCE_FUSED'],'ON')
+        self.assertEqual(base['KRACKPOT_HASH_NOINLINE'],'ON')
+        self.assertEqual(base['KRACKPOT_SHA_SCHEDULE'],'0')
+        self.assertEqual(base['KRACKPOT_RIPEMD_SCHEDULE'],'0')
+        self.assertEqual({k for k,v in configs[1]['flags'].items() if v!=base[k]},{'KRACKPOT_POINT_SHARED'})
+
 if __name__=='__main__':unittest.main()

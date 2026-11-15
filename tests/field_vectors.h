@@ -30,7 +30,7 @@ static __device__ void evaluate_field(const field_vector *v,uint32_t out[104]) {
         for(int j=0;j<8;j++)out[40+j]=alias.limbs[j];
         alias=a;fp_mul(&alias,&alias,&alias);
         for(int j=0;j<8;j++)out[48+j]=alias.limbs[j];
-    }else{
+    }else if(v->kind==1){
         jacobian_point_t p,result;
         uint256_t qx,qy;
         for(int j=0;j<8;j++){
@@ -55,6 +55,36 @@ static __device__ void evaluate_field(const field_vector *v,uint32_t out[104]) {
                 for(int j=0;j<8;j++){out[85+j]=px.limbs[j];out[93+j]=py.limbs[j];}
                 out[101]=0;
             }
+        }
+    }else{
+        uint256_t qx,qy,dx,inv,sum,neg_py;
+        for(int j=0;j<8;j++){qx.limbs[j]=v->input[16+j];qy.limbs[j]=v->input[24+j];}
+        fp_sub(&qx,&a,&dx);fp_inv(&dx,&inv);
+        fp_add(&a,&qx,&sum);fp_neg(&b,&neg_py);
+        for(int sign=0;sign<2;sign++){
+            uint256_t num,lambda,x,y;
+            if(sign==0)fp_sub(&qy,&b,&num);
+            else{
+                #if KRACKPOT_POINT_SHARED
+                fp_sub(&neg_py,&qy,&num);
+                #else
+                uint256_t neg_qy;fp_neg(&qy,&neg_qy);fp_sub(&neg_qy,&b,&num);
+                #endif
+            }
+            fp_mul(&num,&inv,&lambda);
+            #if KRACKPOT_POINT_SHARED
+            affine_add_with_sum(&a,&b,&sum,&lambda,&x,&y);
+            #else
+            affine_add_with_lambda(&a,&b,&qx,&lambda,&x,&y);
+            #endif
+            for(int j=0;j<8;j++){out[17*sign+j]=x.limbs[j];out[17*sign+8+j]=y.limbs[j];}
+            x=a;y=b;
+            #if KRACKPOT_POINT_SHARED
+            affine_add_with_sum(&x,&y,&sum,&lambda,&x,&y);
+            #else
+            affine_add_with_lambda(&x,&y,&qx,&lambda,&x,&y);
+            #endif
+            for(int j=0;j<8;j++){out[34+17*sign+j]=x.limbs[j];out[42+17*sign+j]=y.limbs[j];}
         }
     }
 }
