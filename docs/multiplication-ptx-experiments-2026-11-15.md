@@ -159,3 +159,25 @@ and the other experimental options off. Production, root calibration and both
 real Puzzle71 checkpoints retained identical SHA256 identities throughout this
 experiment. No automatic promotion occurred. Raw reports, expected vectors,
 disassembly and binaries remain outside Git.
+
+## Production promotion, 2026-11-15
+
+Following the user's request to promote, the exact frozen GPU-tested column
+executable above was atomically installed at `build-reg96/krackpot_native`.
+Its SHA256 was verified before and after installation. The production CMake
+cache was configured with the measured winner's complete settings, including
+`KRACKPOT_MUL_PTX=3`, so future rebuilds retain that choice. Global defaults and
+the explicit64-register reference remain unchanged.
+
+The installed executable passed CPU crypto self-tests; the winner build's full
+CPU CTest suite passed all19 groups. The launcher's dry run selects the promoted
+executable and the same shared Puzzle71 checkpoint. Calibration and both real
+checkpoint files retained their SHA256 identities. No GPU workloads were run
+during promotion because the installed executable is byte-for-byte the one
+already validated and benchmarked on GPU.
+
+The previous production executable is preserved locally at
+`runs/promotions/ptx-column-20261115/previous-krackpot_native`, with an ignored
+promotion record beside it. Use `./run-krackpot.sh` as before; no checkpoint
+conversion, reset or new run directory is needed. See the complete production
+rebuild command in [range controls and tuning](krackpot-native-ranges.md).
