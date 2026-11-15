@@ -207,4 +207,16 @@ class SuiteTests(unittest.TestCase):
             self.assertEqual(c['flags'][knob],'ON')
             self.assertEqual(c['build_tag'],'boundaries-'+c['name'])
 
+    def test_ptx_batch_isolates_each_multiplier_on_promoted_baseline(self):
+        configs=module().candidates('mul-ptx');base=configs[0]['flags']
+        self.assertEqual([c['name'] for c in configs],['baseline','product-carry','row-sweeps','column-carry'])
+        self.assertEqual(base['KRACKPOT_MUL_PTX'],'0')
+        self.assertEqual(base['KRACKPOT_HASH_NOINLINE'],'ON')
+        self.assertEqual(base['KRACKPOT_REDUCE_FUSED'],'ON')
+        for i,c in enumerate(configs[1:],1):
+            self.assertEqual({k for k,v in c['flags'].items() if v!=base[k]},{'KRACKPOT_MUL_PTX'})
+            self.assertEqual(c['flags']['KRACKPOT_MUL_PTX'],str(i))
+            self.assertEqual(c['flags']['KRACKPOT_MUL_COLUMN'],'OFF')
+            self.assertEqual(c['flags']['KRACKPOT_MUL_COMPACT'],'OFF')
+
 if __name__=='__main__':unittest.main()

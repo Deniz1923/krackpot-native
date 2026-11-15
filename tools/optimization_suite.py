@@ -25,7 +25,7 @@ DEFAULTS=dict(KRACKPOT_MAX_REGISTERS='96',KRACKPOT_BATCH_HALF='128',
               KRACKPOT_BATCHES_PER_THREAD='4',KRACKPOT_SPECIALIZED_SQUARE='OFF',
               KRACKPOT_SHA_VARIANT='0',KRACKPOT_RIPEMD_UNROLL='16',
               KRACKPOT_HASH_NOINLINE='OFF',KRACKPOT_MUL_COMPACT='OFF',KRACKPOT_BLOCK_SIZE='64',
-              KRACKPOT_MUL_COLUMN='OFF',KRACKPOT_REDUCE_FUSED='OFF',
+              KRACKPOT_MUL_COLUMN='OFF',KRACKPOT_REDUCE_FUSED='OFF',KRACKPOT_MUL_PTX='0',
               KRACKPOT_SHA_NOINLINE='OFF',KRACKPOT_RIPEMD_NOINLINE='OFF',KRACKPOT_INVERSE_NOINLINE='OFF')
 
 def now():return datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -41,6 +41,11 @@ def source_fingerprint(root):
     return h.hexdigest()
 
 def candidates(batch='original'):
+    if batch=='mul-ptx':
+        defaults=DEFAULTS|dict(KRACKPOT_HASH_NOINLINE='ON',KRACKPOT_REDUCE_FUSED='ON')
+        return [dict(name=n,build_tag='mul-ptx-'+n,flags=defaults|f) for n,f in
+                [('baseline',{}),('product-carry',dict(KRACKPOT_MUL_PTX='1')),
+                 ('row-sweeps',dict(KRACKPOT_MUL_PTX='2')),('column-carry',dict(KRACKPOT_MUL_PTX='3'))]]
     if batch=='boundaries':
         defaults=DEFAULTS|dict(KRACKPOT_HASH_NOINLINE='ON',KRACKPOT_REDUCE_FUSED='ON')
         variants=[('baseline',{}),('sha-noinline',dict(KRACKPOT_SHA_NOINLINE='ON')),
@@ -170,7 +175,8 @@ def prepare(batch='original',prepared_path=None):
             f.write(a.to_bytes(32,'little')+(a*a).to_bytes(64,'little')+
                     pow(a,2,P).to_bytes(32,'little')+inverse.to_bytes(32,'little'))
     from test_field import vectors as field_vectors
-    field_path=prepared_path.parent/'field-vectors.bin';field_count=field_vectors(field_path)
+    field_path=prepared_path.parent/'field-vectors.bin'
+    field_count=field_vectors(field_path,random_pairs=60000 if batch=='mul-ptx' else 12000)
     if source_fingerprint(ROOT)!=stamp:raise ValueError('source changed during preparation; repeat --prepare')
     data=dict(version=1,batch=batch,prepared_utc=now(),source_sha256=stamp,configurations=configs,
               vectors={n:dict(path=str(p),sha256=file_hash(p),count=c) for n,p,c in
@@ -297,7 +303,7 @@ def main():
     modes=parser.add_mutually_exclusive_group(required=True)
     modes.add_argument('--plan',action='store_true');modes.add_argument('--prepare',action='store_true')
     modes.add_argument('--run',action='store_true');modes.add_argument('--resume',type=Path)
-    parser.add_argument('--batch',choices=('original','arithmetic','geometry','boundaries'),default='original')
+    parser.add_argument('--batch',choices=('original','arithmetic','geometry','boundaries','mul-ptx'),default='original')
     parser.add_argument('--allow-gpu',action='store_true');args=parser.parse_args()
     prepared_path=PREPARED if args.batch=='original' else ROOT/f'runs/{args.batch}-suite/prepared.json'
     if args.plan:

@@ -17,6 +17,13 @@ option(KRACKPOT_RIPEMD_NOINLINE "Experimental separate RIPEMD device function" O
 option(KRACKPOT_INVERSE_NOINLINE "Experimental separate field inversion device function" OFF)
 option(KRACKPOT_MUL_COMPACT "Experimental compact multiplication loops" OFF)
 option(KRACKPOT_MUL_COLUMN "Experimental column-wise full multiplication" OFF)
+set(KRACKPOT_MUL_PTX "0" CACHE STRING "Experimental multiplication PTX: 0 off, 1 product carry, 2 row sweeps, 3 columns")
+if(NOT KRACKPOT_MUL_PTX MATCHES "^[0123]$")
+    message(FATAL_ERROR "KRACKPOT_MUL_PTX must be 0..3")
+endif()
+if(KRACKPOT_MUL_PTX GREATER 0 AND (KRACKPOT_MUL_COLUMN OR KRACKPOT_MUL_COMPACT))
+    message(FATAL_ERROR "PTX multiplication requires MUL_COLUMN and MUL_COMPACT off")
+endif()
 option(KRACKPOT_REDUCE_FUSED "Experimental fused first reduction fold" OFF)
 set(KRACKPOT_SHA_VARIANT "0" CACHE STRING "SHA schedule: 0 expanded, 1 rolling, 2 rolling chunks")
 set(KRACKPOT_RIPEMD_UNROLL "16" CACHE STRING "RIPEMD rounds unroll factor: 4 or 16")
@@ -67,6 +74,7 @@ set(EXPERIMENT_DEFINITIONS
     KRACKPOT_INVERSE_NOINLINE=$<BOOL:${KRACKPOT_INVERSE_NOINLINE}>
     KRACKPOT_MUL_COMPACT=$<BOOL:${KRACKPOT_MUL_COMPACT}>
     KRACKPOT_MUL_COLUMN=$<BOOL:${KRACKPOT_MUL_COLUMN}>
+    KRACKPOT_MUL_PTX=${KRACKPOT_MUL_PTX}
     KRACKPOT_REDUCE_FUSED=$<BOOL:${KRACKPOT_REDUCE_FUSED}>
     WORKGROUP_SIZE=${KRACKPOT_BLOCK_SIZE})
 target_compile_definitions(krackpot_native PRIVATE ${EXPERIMENT_DEFINITIONS})

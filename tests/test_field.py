@@ -32,7 +32,7 @@ def multiply(k):
         p=add(p,p);k>>=1
     return r
 
-def records():
+def records(random_pairs=12000):
     rng=random.Random(0x4649454c44)
     edges=[0,1,2,977,2**32-1,2**32,2**32+977,P-2,P-1,P,P+1,MASK]
     pairs=[(a,b) for a in edges for b in edges]
@@ -44,7 +44,7 @@ def records():
         for delta in (-1,0,1):
             t=k*P+delta
             if 0<=t<2**512:pairs.append((t&MASK,t>>256))
-    pairs.extend((rng.getrandbits(256),rng.getrandbits(256)) for _ in range(12000))
+    pairs.extend((rng.getrandbits(256),rng.getrandbits(256)) for _ in range(random_pairs))
     for a,b in pairs:
         expected=words(a*b,16)+words((a+(b<<256))%P)
         expected+=words(a*b%P)*3+words(a*a%P)
@@ -63,8 +63,8 @@ def records():
             general=affine(add(a,b) if a and a[0]!=b[0] else None)
             yield [1]+inp+expected*2+general*2+[0]*2
 
-def vectors(path):
-    rows=list(records())
+def vectors(path,random_pairs=12000):
+    rows=list(records(random_pairs=random_pairs))
     with Path(path).open('wb') as f:
         f.write(struct.pack('<I',len(rows)))
         for row in rows:

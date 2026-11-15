@@ -106,7 +106,82 @@ static __device__ __forceinline__ uint64_t mul32(uint32_t a, uint32_t b) {
 
 /* 256x256 -> 512-bit product. */
 static __device__ void u256_mul(const uint256_t *a, const uint256_t *b, uint32_t r[16]) {
-#if KRACKPOT_MUL_COLUMN
+#if defined(__CUDA_ARCH__) && KRACKPOT_MUL_PTX == 1
+    #pragma unroll
+    for (int k = 0; k < 16; k++) r[k] = 0;
+    #pragma unroll
+    for (int i = 0; i < 8; i++) {
+        uint32_t carry = 0;
+        #pragma unroll
+        for (int j = 0; j < 8; j++) {
+            /* Keep the entire CC lifetime inside one asm block. */
+            asm("{ .reg .u32 lo, hi;\n\t"
+                "mad.lo.cc.u32 lo, %2, %3, %4;\n\t"
+                "madc.hi.u32 hi, %2, %3, 0;\n\t"
+                "add.cc.u32 lo, lo, %5;\n\t"
+                "addc.u32 hi, hi, 0;\n\t"
+                "mov.b32 %0, lo; mov.b32 %1, hi; }"
+                : "=r"(r[i+j]), "=r"(carry)
+                : "r"(a->limbs[i]), "r"(b->limbs[j]), "r"(r[i+j]), "r"(carry));
+        }
+        r[i+8] = carry;
+    }
+#elif defined(__CUDA_ARCH__) && KRACKPOT_MUL_PTX == 2
+    #pragma unroll
+    for (int k = 0; k < 16; k++) r[k] = 0;
+    #pragma unroll
+    for (int i = 0; i < 8; i++) {
+        /* Low products propagate carries first; high products form the next sweep. */
+        asm("{ .reg .u32 t<9>;\n\t"
+            "mad.lo.cc.u32  t0, %9, %10, %18;\n\t"
+            "madc.lo.cc.u32 t1, %9, %11, %19;\n\t"
+            "madc.lo.cc.u32 t2, %9, %12, %20;\n\t"
+            "madc.lo.cc.u32 t3, %9, %13, %21;\n\t"
+            "madc.lo.cc.u32 t4, %9, %14, %22;\n\t"
+            "madc.lo.cc.u32 t5, %9, %15, %23;\n\t"
+            "madc.lo.cc.u32 t6, %9, %16, %24;\n\t"
+            "madc.lo.cc.u32 t7, %9, %17, %25;\n\t"
+            "addc.u32 t8, 0, 0;\n\t"
+            "mad.hi.cc.u32  t1, %9, %10, t1;\n\t"
+            "madc.hi.cc.u32 t2, %9, %11, t2;\n\t"
+            "madc.hi.cc.u32 t3, %9, %12, t3;\n\t"
+            "madc.hi.cc.u32 t4, %9, %13, t4;\n\t"
+            "madc.hi.cc.u32 t5, %9, %14, t5;\n\t"
+            "madc.hi.cc.u32 t6, %9, %15, t6;\n\t"
+            "madc.hi.cc.u32 t7, %9, %16, t7;\n\t"
+            "madc.hi.u32 t8, %9, %17, t8;\n\t"
+            "mov.b32 %0, t0; mov.b32 %1, t1; mov.b32 %2, t2;\n\t"
+            "mov.b32 %3, t3; mov.b32 %4, t4; mov.b32 %5, t5;\n\t"
+            "mov.b32 %6, t6; mov.b32 %7, t7; mov.b32 %8, t8; }"
+            : "=r"(r[i]), "=r"(r[i+1]), "=r"(r[i+2]), "=r"(r[i+3]),
+              "=r"(r[i+4]), "=r"(r[i+5]), "=r"(r[i+6]), "=r"(r[i+7]), "=r"(r[i+8])
+            : "r"(a->limbs[i]), "r"(b->limbs[0]), "r"(b->limbs[1]), "r"(b->limbs[2]),
+              "r"(b->limbs[3]), "r"(b->limbs[4]), "r"(b->limbs[5]), "r"(b->limbs[6]),
+              "r"(b->limbs[7]), "r"(r[i]), "r"(r[i+1]), "r"(r[i+2]), "r"(r[i+3]),
+              "r"(r[i+4]), "r"(r[i+5]), "r"(r[i+6]), "r"(r[i+7]));
+    }
+#elif defined(__CUDA_ARCH__) && KRACKPOT_MUL_PTX == 3
+    uint32_t lo = 0, mid = 0, hi = 0;
+    #pragma unroll
+    for (int column = 0; column < 15; column++) {
+        #pragma unroll
+        for (int i = 0; i < 8; i++) {
+            int j = column - i;
+            if (j >= 0 && j < 8) {
+                asm("{ .reg .u32 l, m, h;\n\t"
+                    "mad.lo.cc.u32 l, %3, %4, %0;\n\t"
+                    "madc.hi.cc.u32 m, %3, %4, %1;\n\t"
+                    "addc.u32 h, %2, 0;\n\t"
+                    "mov.b32 %0, l; mov.b32 %1, m; mov.b32 %2, h; }"
+                    : "+r"(lo), "+r"(mid), "+r"(hi)
+                    : "r"(a->limbs[i]), "r"(b->limbs[j]));
+            }
+        }
+        r[column] = lo;
+        lo = mid; mid = hi; hi = 0;
+    }
+    r[15] = lo;
+#elif KRACKPOT_MUL_COLUMN
     /* At most eight 64-bit products plus the previous column's carry:
      * less than 2^68, so this 96-bit accumulator cannot overflow. */
     uint64_t lo = 0;
