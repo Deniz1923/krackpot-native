@@ -243,11 +243,64 @@ account for 6.90%, excluding forward and backward batch products. The first
 reduction-fold sum is associated with 3.11% by source-line attribution,
 which can overlap with other lines.
 
-Evidence: `runs/profiles/20261121T213343.666788Z/`. Hardware stalls,
-occupancy, and memory counters remain pending because the driver restricts
-them to administrators and noninteractive sudo requires a password.
+Software control: `runs/profiles/20261121T213343.666788Z/`.
 
-To collect those counters interactively with the verified diagnostic build:
+### Hardware counters for the PTX production build
+
+The administrator run completed all three captures on the same verified
+diagnostic binary. The basic and stall captures each used 67,108,864 synthetic
+keys and a grid of 1,021 blocks. The source capture used 4,194,304 keys and 64
+blocks. The highest sampled temperature was 74.35°C. The source capture
+reproduced the software control's two instruction totals and all outer call
+site instruction counts. Its 488,295 warp-state samples included 311,483
+not-issued samples, with no reported buffer overflow or dropped bytes.
+
+| Metric | Earlier separate-hash build | PTX production build |
+| --- | ---: | ---: |
+| SM throughput | 70.12% | 67.76% |
+| DRAM throughput | 20.91% | 27.41% |
+| L2 throughput | 16.73% | 18.71% |
+| Theoretical / achieved occupancy | 41.67% / 37.43% | 41.67% / 37.06% |
+| Registers per thread / stack bytes | 96 / 4,576 | 88 / 4,480 |
+| Scheduler cycles with an eligible warp | 58.37% | 57.76% |
+| Eligible warps per scheduler | 1.60 | 1.62 |
+| Local / shared spilling requests | 0 / 0 | 0 / 0 |
+
+| Warp state, cycles per issued instruction | Earlier build | PTX build |
+| --- | ---: | ---: |
+| Math-pipeline throttle | 1.717 | 1.806 |
+| Fixed-latency dependency wait | 1.182 | 1.796 |
+| No instruction available | 1.163 | 0.418 |
+| Dispatch stall | 0.647 | 0.565 |
+| Long scoreboard memory dependency | 0.160 | 0.218 |
+
+The new kernel still points toward integer work and dependent instruction
+chains. The instruction-availability ratio fell substantially in this capture,
+while the dependency-wait ratio rose. DRAM throughput stayed well below peak,
+and the compiler's lighter register use did not reach the next occupancy tier.
+These are per-issue ratios and separate captures with uncontrolled clocks and
+caches. The smaller source grid's sample mix has different occupancy and cannot
+be used to estimate full-grid stall shares or wall time. The profiler's printed
+synthetic rates include instrumentation and replay.
+
+Test inversion scheduling and temporary lifetimes first. Target shorter
+dependency chains or a measurable change in register allocation. Inversion
+accounts for only 6.90% of the source capture's warp instructions before the
+batch-product loops, so benchmark the whole solver and keep straight-line
+coordinate arithmetic as another candidate. Hashes account for about 60% of the
+instructions, but the previous schedules did not establish a speedup. A broad
+memory rewrite or further hash splitting has lower priority on this evidence.
+
+The basic capture reported 2.84 execution waves at 360 blocks per full wave.
+At 65,792 keys per full block,
+260,536,320 keys is 3,960 blocks or 11 full waves at the reported residency. It is
+close to the 268,435,456-key cap. This is a candidate to measure against the cap,
+with exact boundary clipping and the existing shuffle preserved. The profiler's
+estimated tail cost does not establish a speedup for those dispatches.
+
+Local evidence is stored under `runs/profiles/` in
+`20261121T214029.512647Z` (basic), `20261121T214042.223709Z` (stalls), and
+`20261121T214057.656246Z` (source and verified analysis). Reproduce with:
 
 ```sh
 sudo python3 tools/profile_kernel.py \
