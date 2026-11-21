@@ -104,6 +104,65 @@ static __device__ __forceinline__ uint64_t mul32(uint32_t a, uint32_t b) {
     return (uint64_t)a * b;
 }
 
+#if KRACKPOT_REDUCE_SCHEDULE
+static __device__ __forceinline__ uint32_t reduce_first_limb(uint32_t *low, uint32_t high,
+                                                            uint32_t previous, uint32_t carry) {
+#if defined(__CUDA_ARCH__) && KRACKPOT_REDUCE_SCHEDULE == 1
+    uint32_t next;
+    asm("{ .reg .u32 l,h;\n\t"
+        "mad.lo.cc.u32 l, %2, 977, %0;\n\t"
+        "madc.hi.u32 h, %2, 977, 0;\n\t"
+        "add.cc.u32 l, l, %3; addc.u32 h, h, 0;\n\t"
+        "add.cc.u32 l, l, %4; addc.u32 h, h, 0;\n\t"
+        "mov.b32 %0, l; mov.b32 %1, h; }"
+        : "+r"(*low), "=r"(next) : "r"(high), "r"(previous), "r"(carry));
+    return next;
+#else
+    uint64_t sum = (uint64_t)high * 977u + *low + previous + carry;
+    *low = (uint32_t)sum;
+    return (uint32_t)(sum >> 32);
+#endif
+}
+#endif
+
+#if KRACKPOT_REDUCE_SCHEDULE == 2
+static __device__ __forceinline__ uint64_t mul_fold_columns(const uint256_t *a, const uint256_t *b, uint32_t *r) {
+    uint32_t lo = 0, mid = 0, hi = 0, carry = 0, previous = 0;
+    #pragma unroll
+    for (int column = 0; column < 16; column++) {
+        #pragma unroll
+        for (int i = 0; i < 8; i++) {
+            int j = column - i;
+            if (j >= 0 && j < 8) {
+#if defined(__CUDA_ARCH__)
+                asm("{ .reg .u32 l, m, h;\n\t"
+                    "mad.lo.cc.u32 l, %3, %4, %0;\n\t"
+                    "madc.hi.cc.u32 m, %3, %4, %1;\n\t"
+                    "addc.u32 h, %2, 0;\n\t"
+                    "mov.b32 %0, l; mov.b32 %1, m; mov.b32 %2, h; }"
+                    : "+r"(lo), "+r"(mid), "+r"(hi)
+                    : "r"(a->limbs[i]), "r"(b->limbs[j]));
+#else
+                uint64_t product = (uint64_t)a->limbs[i] * b->limbs[j] + lo;
+                lo = (uint32_t)product;
+                uint64_t upper = (product >> 32) + mid;
+                mid = (uint32_t)upper;
+                hi += upper >> 32;
+#endif
+            }
+        }
+        if (column >= 8) {
+            carry = reduce_first_limb(&r[column-8],lo,previous,carry);
+            previous = lo;
+        } else {
+            r[column] = lo;
+        }
+        lo = mid; mid = hi; hi = 0;
+    }
+    return (uint64_t)previous + carry;
+}
+#endif
+
 /* 256x256 -> 512-bit product. */
 static __device__ void u256_mul(const uint256_t *a, const uint256_t *b, uint32_t r[16]) {
 #if defined(__CUDA_ARCH__) && KRACKPOT_MUL_PTX == 1
@@ -254,6 +313,39 @@ static __device__ __forceinline__ void u256_square(const uint256_t *a,uint32_t r
     r[15]=(uint32_t)acc_lo;
 }
 
+#if KRACKPOT_REDUCE_SCHEDULE == 2
+/* e <= 2^32+977. After adding e*(2^32+977), the carry is at most one.
+ * If folding that carry overflows, the wrapped value is below 2^32+977. */
+static __device__ __forceinline__ void reduce_finish(uint256_t rr, uint64_t e, uint256_t *out) {
+    /* e*977 fits 42 bits. e*B is added in the following limb. */
+    uint64_t carry = e*977u;
+    #pragma unroll
+    for (int i = 0; i < 8; i++) {
+        if (i == 1) carry += e;
+        carry += rr.limbs[i];
+        rr.limbs[i] = (uint32_t)carry;
+        carry >>= 32;
+    }
+    #pragma unroll
+    for (int fold = 0; fold < 2; fold++) {
+        e = carry;
+        carry *= 977u;
+        #pragma unroll
+        for (int i = 0; i < 8; i++) {
+            if (i == 1) carry += e;
+            carry += rr.limbs[i];
+            rr.limbs[i] = (uint32_t)carry;
+            carry >>= 32;
+        }
+    }
+    uint256_t p = p256_value();
+    if (u256_geq(&rr, &p)) {
+        uint32_t borrow;
+        u256_sub_raw(&rr, &p, out, &borrow);
+    } else *out = rr;
+}
+#endif
+
 /* Reduce a 512-bit value modulo p using 2^256 = 2^32 + 977. */
 static __device__ void mod_p(const uint32_t a[16], uint256_t *out) {
 #if KRACKPOT_REDUCE_FUSED
@@ -264,6 +356,13 @@ static __device__ void mod_p(const uint32_t a[16], uint256_t *out) {
      * the wrapped value is <c; one final fold then cannot overflow. */
     uint256_t rr;
     uint64_t carry = 0;
+#if defined(__CUDA_ARCH__) && KRACKPOT_REDUCE_SCHEDULE == 1
+    #pragma unroll
+    for (int i = 0; i < 8; i++) {
+        rr.limbs[i] = a[i];
+        carry = reduce_first_limb(&rr.limbs[i],a[i+8],i ? a[i+7] : 0,(uint32_t)carry);
+    }
+#else
     #pragma unroll
     for (int i = 0; i < 8; i++) {
         uint64_t sum = (uint64_t)a[i] + (uint64_t)a[i+8]*977u + carry;
@@ -271,7 +370,11 @@ static __device__ void mod_p(const uint32_t a[16], uint256_t *out) {
         rr.limbs[i] = (uint32_t)sum;
         carry = sum >> 32;
     }
+#endif
     uint64_t e = (uint64_t)a[15] + carry;
+#if KRACKPOT_REDUCE_SCHEDULE == 2
+    reduce_finish(rr,e,out);
+#else
     /* e*977 fits 42 bits. e*B is added in the following limb. */
     carry = e*977u;
     #pragma unroll
@@ -298,6 +401,7 @@ static __device__ void mod_p(const uint32_t a[16], uint256_t *out) {
         uint32_t borrow;
         u256_sub_raw(&rr, &p, out, &borrow);
     } else *out = rr;
+#endif
 #else
     const uint32_t C = 977u;
     uint32_t r[8];
@@ -398,9 +502,15 @@ static __device__ void mod_p(const uint32_t a[16], uint256_t *out) {
 }
 
 static __device__ void fp_mul(const uint256_t *a, const uint256_t *b, uint256_t *r) {
+#if KRACKPOT_REDUCE_SCHEDULE == 2
+    uint256_t low;
+    uint64_t excess = mul_fold_columns(a,b,low.limbs);
+    reduce_finish(low,excess,r);
+#else
     uint32_t prod[16];
     u256_mul(a, b, prod);
     mod_p(prod, r);
+#endif
 }
 
 static __device__ __forceinline__ void fp_sqr(const uint256_t *a, uint256_t *r) {

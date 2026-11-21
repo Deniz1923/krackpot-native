@@ -173,3 +173,84 @@ Run `./run-krackpot.sh` as before. It now uses fused reduction, with the same
 separate hash, cap96/H128/G4/block64 and ordinary multiplication. The complete
 rebuild command is in [range controls and tuning](krackpot-native-ranges.md).
 Global CMake defaults and the explicit64-register baseline remain unchanged.
+
+## Reduction after PTX column multiplication
+
+The `reduction` suite uses the promoted PTX column multiplier, separate device
+hash, and fused reduction as its baseline. Its rebuilt baseline emitted the
+same 34,384 SASS instructions and encodings as the installed solver.
+
+- `ptx-fold` uses an explicit multiply-add and carry chain in the first
+  reduction fold. The remaining folds and canonical subtraction follow the
+  existing path. The first fold is valid for any 512-bit input.
+- `stream-fold` stores the first eight product limbs. Each subsequent limb
+  immediately enters the first reduction fold, using the previous high limb
+  and the fold carry. Only the final excess reaches the remaining folds.
+  The raw multiply and standalone reducer remain independently testable.
+
+With B = 2^32, each fold limb sums a low word, 977 times the current high
+word, the preceding high word, and the carry. The total stays below 980B.
+The first-fold excess is at most B+977. Both candidates preserve canonical
+reduction and the field multiply's input/output aliases. The stream path
+stages its eight output words locally before writing to the caller's result.
+The carry instructions follow the [NVIDIA PTX ISA reference](https://docs.nvidia.com/cuda/parallel-thread-execution/).
+
+```sh
+python3 tools/optimization_suite.py --batch reduction --prepare
+python3 tools/optimization_suite.py --batch reduction --run --allow-gpu
+```
+
+Preparation passed all 19 CPU CTest groups, including the portable streamed
+path against independent Python answers. The GPU batch uses 61,893 field/curve
+vectors per build, including 60,000 seeded random operand pairs. Arithmetic
+records check arbitrary 512-bit reduction and field multiplication with
+in-place aliases. Other records cover curve operations.
+All three builds used 88 registers and a 4,480-byte stack. Static kernel
+instruction counts were 34,384 baseline, 35,064 PTX, and 34,408 streaming.
+
+| Candidate | Paired screening gains | Median | Result |
+| --- | --- | ---: | --- |
+| Explicit PTX carries | −3.17%, −4.84% | −4.01% | Slower in both pairs |
+| Streaming fold | +0.91%, +0.16% | +0.53% | Below the 1% screening threshold |
+
+All three builds passed the GPU field and curve, square and inverse, hash, and
+pipeline checks. The guarded run completed 20 actions with a sampled peak of
+76.83°C. Neither candidate advanced to confirmation. The production executable,
+search checkpoints, and calibration files retained their recorded hashes.
+Evidence: `runs/reduction-suite/run-20261121T213439.170199Z/report.json`.
+
+### Current PTX production profile
+
+Nsight Compute collected software instruction counters on a single validated
+4,194,304-key synthetic dispatch. The diagnostic build used the promoted
+sources at `4e71d37` with `-lineinfo`. All six allocated cubin sections matched
+the installed production binary byte for byte. The profiler sampled a peak
+of 53°C and verified the source attribution totals against its raw counters.
+
+| Instruction attribution | Earlier separate-hash profile | PTX production profile |
+| --- | ---: | ---: |
+| Field arithmetic | 46.78% | 36.90% |
+| SHA-256 | 25.25% | 29.98% |
+| RIPEMD-160 | 25.27% | 30.01% |
+| Total dynamic warp instructions | 696,140,255 | 586,310,307 |
+
+The same synthetic dispatch size executed about 15.8% fewer warp instructions
+with the PTX production build. This comparison bundles fused reduction and
+PTX multiplication relative to the earlier profile. It measures instruction
+count, not time. Affine coordinate construction accounts for 14.71% of current
+warp instructions by outer call site. Batch and initial inversion together
+account for 6.90%, excluding forward and backward batch products. The first
+reduction-fold sum is associated with 3.11% by source-line attribution,
+which can overlap with other lines.
+
+Evidence: `runs/profiles/20261121T213343.666788Z/`. Hardware stalls,
+occupancy, and memory counters remain pending because the driver restricts
+them to administrators and noninteractive sudo requires a password.
+
+To collect those counters interactively with the verified diagnostic build:
+
+```sh
+sudo python3 tools/profile_kernel.py \
+  --ncu .local-tools/nsight-compute/root/usr/bin/ncu \
+  --binary build-profile-ptx/krackpot_native --analysis all --allow-gpu
+```

@@ -16,7 +16,7 @@ Other items remain deferred.
 
 | # | Proposal | Purpose and decision gate |
 | --- | --- | --- |
-| 1 | Profile the promoted kernel | Completed: [fresh aggregate, opcode and inline-callsite findings](promoted-kernel-profile-2026-11-04.md). Production-equivalent diagnostic code, four successful captures, peak70°C, no production/checkpoint changes. |
+| 1 | Profile the promoted kernel | The [earlier hardware profile](promoted-kernel-profile-2026-11-04.md) covers the separate-hash build. A [production-equivalent PTX software profile](arithmetic-experiments.md#current-ptx-production-profile) now attributes about 60% of instructions to hashing and 37% to field arithmetic. PTX hardware counters require an interactive administrator run. |
 | 2 | Temperature control for normal searches | Adaptive gaps/dispatch length, AC handling, telemetry-failure stop and graceful checkpointing. Experiment guards do not currently protect normal searches. |
 | 3 | Sustainable throughput measurements | Measure keys searched under a controlled thermal limit, beyond two-second peaks. Do not change hardware clock, fan or power settings. |
 | 4 | Reproducible optimized build preset | Recreate the promoted configuration from a fresh checkout without relying on an ignored CMake cache. Keep an explicit baseline configuration. |
@@ -27,7 +27,7 @@ Other items remain deferred.
 | 9 | Retune geometry around the winner | Completed a bounded [fused-reduction geometry batch](geometry-experiments-2026-11-08.md): caps80/112 and batches2/8 passed correctness, but none consistently beat cap96/four batches. Production retained. Other geometry combinations remain untested. |
 | 10 | Share paired point-calculation work | Completed [shared coordinate sum and negative-centre candidate](paired-point-experiment-2026-11-15.md). Independent paired oracles and GPU pipeline passed; screening was effectively tied/+1.21% (median+0.60%), below the confirmation gate. Production retained. More substantial paired formulas remain untested. |
 | 11 | Targeted integer intrinsics/PTX | Completed [three multiplication carry-chain candidates](multiplication-ptx-experiments-2026-11-15.md). PTX column accumulation passed expanded GPU oracles, won all four confirmation pairs (median+16.30%) and passed cross-build checkpoint continuation. Promoted into the launcher’s production executable; other instruction targets remain unexplored. |
-| 12 | Modular-reduction scheduling | Compare alternative carry propagation and folding schedules with big-integer oracles. No weakening of canonical field reduction. |
+| 12 | Modular-reduction scheduling | [Explicit PTX carries and folding during multiplication](arithmetic-experiments.md#reduction-after-ptx-column-multiplication) passed the independent oracles. Median screening gains were −4.01% and +0.53% respectively, so neither advanced to confirmation. |
 | 13 | Inversion temporary lifetimes | Rearrange the existing addition chain to reduce live storage/dependency cost. Verify the exponent and every arithmetic result independently. |
 | 14 | Windowed thread-point initialization | Precompute larger steps to replace some per-thread bit-by-bit mixed additions. Account for table construction and real end-to-end cost. |
 | 15 | Table placement and alias information | Test constant/read-only tables and justified restricted pointers. Measure address/load instruction and register costs; old profiles do not show DRAM saturation. |

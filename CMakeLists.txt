@@ -26,6 +26,10 @@ if(KRACKPOT_MUL_PTX GREATER 0 AND (KRACKPOT_MUL_COLUMN OR KRACKPOT_MUL_COMPACT))
     message(FATAL_ERROR "PTX multiplication requires MUL_COLUMN and MUL_COMPACT off")
 endif()
 option(KRACKPOT_REDUCE_FUSED "Experimental fused first reduction fold" OFF)
+set(KRACKPOT_REDUCE_SCHEDULE "0" CACHE STRING "Reduction schedule: 0 normal, 1 PTX carries, 2 fold during multiplication")
+if(NOT KRACKPOT_REDUCE_SCHEDULE MATCHES "^[012]$" OR (KRACKPOT_REDUCE_SCHEDULE GREATER 0 AND NOT KRACKPOT_REDUCE_FUSED) OR (KRACKPOT_REDUCE_SCHEDULE STREQUAL "2" AND NOT KRACKPOT_MUL_PTX STREQUAL "3"))
+    message(FATAL_ERROR "New reduction schedules require REDUCE_FUSED; schedule 2 also requires MUL_PTX=3")
+endif()
 set(KRACKPOT_SHA_VARIANT "0" CACHE STRING "SHA schedule: 0 expanded, 1 rolling, 2 rolling chunks")
 set(KRACKPOT_SHA_SCHEDULE "0" CACHE STRING "Expanded SHA scheduling: 0 baseline, 1 pre-add constants, 2 PTX rounds")
 set(KRACKPOT_RIPEMD_SCHEDULE "0" CACHE STRING "RIPEMD scheduling: 0 baseline, 1 prepare both lanes")
@@ -88,6 +92,7 @@ set(EXPERIMENT_DEFINITIONS
     KRACKPOT_MUL_COLUMN=$<BOOL:${KRACKPOT_MUL_COLUMN}>
     KRACKPOT_MUL_PTX=${KRACKPOT_MUL_PTX}
     KRACKPOT_REDUCE_FUSED=$<BOOL:${KRACKPOT_REDUCE_FUSED}>
+    KRACKPOT_REDUCE_SCHEDULE=${KRACKPOT_REDUCE_SCHEDULE}
     WORKGROUP_SIZE=${KRACKPOT_BLOCK_SIZE})
 target_compile_definitions(krackpot_native PRIVATE ${EXPERIMENT_DEFINITIONS})
 
