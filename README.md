@@ -1,6 +1,6 @@
 # Krackpot Native
 
-An offline CUDA searcher for the Bitcoin Puzzle 71 address. It tests compressed public keys derived from the inclusive range `400000000000000000` through `7fffffffffffffffff`. It does not construct, sign, or broadcast a transaction. The unfinished Kangaroo experiment and its historical notes are preserved in [archive/](archive/README.md); they are not part of this searcher.
+An offline CUDA searcher for the Bitcoin Puzzle 71 address. It tests compressed public keys derived from the inclusive range `400000000000000000` through `7fffffffffffffffff`. It does not construct, sign, or broadcast a transaction.
 
 ## Build and run
 
@@ -41,7 +41,9 @@ The second test explicitly runs GPU work and requires a working GPU with other C
 
 ## RCKangaroo fork
 
-The Puzzle #140 solver, launcher, and full-session checkpoint support live in the [standalone RCKangaroo fork](https://github.com/Deniz1923/RCKangaroo/tree/linux-checkpoints). Existing local sessions are stored under `runs/puzzle140-dp22/`. The fork's [build and resume guide](https://github.com/Deniz1923/RCKangaroo/blob/linux-checkpoints/LOCAL_README.md) explains how to resume with an explicit checkpoint path.
+The separate Puzzle #140 solver is preserved in the [standalone RCKangaroo fork](https://github.com/Deniz1923/RCKangaroo/tree/0233be4116b3a0bea8b095e58f7c7a69ab321562). That fork includes the Linux build, full GPU walk and distinguished-point checkpoints, workload controls, and independent tests. Kangaroo requires the target public key, so it cannot take over this project's address-only Puzzle #71 search.
+
+The original unfinished experiment remains in this repository's Git history at `a7e2ce2:archive/`. Its success messages were unreliable, and its old work files held no resumable progress.
 
 ## Puzzle #71 range controls and tuning
 

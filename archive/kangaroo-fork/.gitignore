@@ -1,7 +1,0 @@
-build/
-*.o
-*.tmp
-solution.txt
-work.tmp
-test_work*.bin
-*.log
