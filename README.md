@@ -41,9 +41,7 @@ The second test explicitly runs GPU work and requires a working GPU with other C
 
 ## RCKangaroo fork
 
-Run `./run-kangaroo.sh` for the configured Puzzle #140 attempt (DP 22). It automatically resumes its checkpoint and keeps runtime files under `runs/puzzle140-dp22/`. Use `--dry-run` to inspect the command without GPU work. Ctrl+C saves and stops.
-
-A separate RCKangaroo v4 fork with full session checkpoints now lives in [rckangaroo/](rckangaroo/LOCAL_README.md). It requires the target public key. Its CUDA executable builds and CPU checkpoint/collision tests pass. You reported successful synthetic GPU solve and resume tests for the original low-DP path. The newer high-DP extension has not been GPU-tested here, and the earlier display freeze remains unexplained. Follow the local README for build, checkpoint behavior, workload controls and explicitly invoked GPU tests.
+The Puzzle #140 solver, launcher, and full-session checkpoint support live in the [standalone RCKangaroo fork](https://github.com/Deniz1923/RCKangaroo/tree/linux-checkpoints). Existing local sessions are stored under `runs/puzzle140-dp22/`. The fork's [build and resume guide](https://github.com/Deniz1923/RCKangaroo/blob/linux-checkpoints/LOCAL_README.md) explains how to resume with an explicit checkpoint path.
 
 ## Puzzle #71 range controls and tuning
 

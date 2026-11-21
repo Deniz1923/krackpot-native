@@ -13,9 +13,7 @@
 # Preserved metadata from the unfinished, uncommitted experiment
 /archive/kangaroo-git-metadata/
 
-# RCKangaroo generated output and private local sessions
-/rckangaroo/build*/
-/rckangaroo/RESULTS.TXT
+# Private local sessions and results
 /RESULTS.TXT
 *.rck
 *.rck.lock
