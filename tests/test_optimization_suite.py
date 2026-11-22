@@ -171,6 +171,20 @@ class SuiteTests(unittest.TestCase):
         self.assertFalse(m.summarize_pairs(rows([100,110,99,100,100,110,110,100]),'baseline','candidate')['qualifies'])
         with self.assertRaises(ValueError):m.summarize_pairs(rows([100,104]),'baseline','candidate')
 
+    def test_pair_summary_retains_run_context_in_both_orders(self):
+        def row(name, speed, clock):
+            return dict(name=name,mkeys_per_second=speed,peak_c=70,
+                        samples=[dict(clock_mhz=100,watts=1),dict(clock_mhz=clock,watts=50),
+                                 dict(clock_mhz=clock+20,watts=60),dict(clock_mhz=100,watts=1)])
+        result=module().summarize_pairs([row('base',100,2000),row('test',110,2100),
+                                         row('test',90,1900),row('base',100,2050)],'base','test')
+        self.assertAlmostEqual(result['min_gain_percent'],-10)
+        self.assertAlmostEqual(result['max_gain_percent'],10)
+        self.assertEqual(result['pair_telemetry'][0]['test'],
+                         dict(median_clock_mhz=2110,median_watts=55,peak_c=70))
+        self.assertEqual(result['pair_telemetry'][1]['base']['median_clock_mhz'],2060)
+        self.assertFalse(result['promising'])
+
     def test_geometry_batch_keeps_current_arithmetic_and_changes_one_knob(self):
         configs=module().candidates('geometry');base=configs[0]['flags']
         self.assertEqual([c['name'] for c in configs],['baseline','reg80','reg112','batches2','batches8'])

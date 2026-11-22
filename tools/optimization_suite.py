@@ -137,12 +137,22 @@ def summarize_pairs(rows,baseline,candidate):
     if len(rows) not in (4,8):raise ValueError('need complete ABBA or ABBAABBA comparison')
     expected=(baseline,candidate,candidate,baseline)*(len(rows)//4)
     if tuple(r['name'] for r in rows)!=expected:raise ValueError('invalid balanced comparison order')
-    gains=[]
+    gains=[];telemetry=[]
     for i in range(0,len(rows),2):
         pair={r['name']:r['mkeys_per_second'] for r in rows[i:i+2]}
         if any(not math.isfinite(v) or v<=0 for v in pair.values()):raise ValueError('invalid benchmark speed')
         gains.append(100*(pair[candidate]/pair[baseline]-1))
+        context={}
+        for run in rows[i:i+2]:
+            # The first and last samples are outside the child process lifetime.
+            samples=run.get('samples',[])[1:-1]
+            context[run['name']]=dict(peak_c=run.get('peak_c'))
+            for metric in ('clock_mhz','watts'):
+                values=[s[metric] for s in samples if metric in s]
+                context[run['name']][f'median_{metric}']=statistics.median(values) if values else None
+        telemetry.append(context)
     return dict(paired_gain_percent=gains,median_gain_percent=statistics.median(gains),
+                min_gain_percent=min(gains),max_gain_percent=max(gains),pair_telemetry=telemetry,
                 qualifies=len(rows)==8 and min(gains)>0 and statistics.median(gains)>2,
                 promising=min(gains)>0 and statistics.median(gains)>1)
 
@@ -262,7 +272,10 @@ def run_suite(resume=None,prepared_path=None):
     def compare(name,phase,baseline='baseline'):
         order=(baseline,name,name,baseline)*(1 if phase=='screen' else 2)
         rows=[action(f'{phase}/{baseline}/{name}/{i}',n,phase) for i,n in enumerate(order)]
-        return summarize_pairs(rows,baseline,name)
+        summary=summarize_pairs(rows,baseline,name)
+        print(f'  {name} vs {baseline}, median {summary["median_gain_percent"]:+.2f}%, '
+              f'pairs {summary["min_gain_percent"]:+.2f}% to {summary["max_gain_percent"]:+.2f}%',flush=True)
+        return summary
     try:
         for name in list(configs):correctness(name)
         for name in list(configs):

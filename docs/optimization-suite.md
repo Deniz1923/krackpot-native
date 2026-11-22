@@ -100,9 +100,12 @@ block geometry and inlining choice.
    This uses private temporary state. A real solution is preserved if one is
    encountered; user checkpoints and solution files are never used as scratch.
 
-Results are short controlled comparisons, not statistical guarantees. Inspect
-temperatures and clock samples as well as paired gains. No automatic change to
-the production build or launcher follows a winning result.
+Each comparison records the minimum, median, and maximum paired gain. The
+report also records each run's peak sampled temperature and median SM clock
+and power sampled while the child process was active. Clock and power can
+include process setup and are unavailable when there are no in-process samples.
+The gain range is the observed spread across a small number of pairs. Use the
+existing confirmation and checkpoint gates before promoting a candidate.
 
 The full run can take tens of minutes because every GPU action has a deliberate
 cooldown. GPU bursts are short, rather than one continuous long benchmark.
