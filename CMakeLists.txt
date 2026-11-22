@@ -16,6 +16,7 @@ option(KRACKPOT_POINT_SHARED "Experimental paired-point coordinate sum and negat
 option(KRACKPOT_SHA_NOINLINE "Experimental separate SHA device function" OFF)
 option(KRACKPOT_RIPEMD_NOINLINE "Experimental separate RIPEMD device function" OFF)
 option(KRACKPOT_INVERSE_NOINLINE "Experimental separate field inversion device function" OFF)
+option(KRACKPOT_INVERSE_COMPACT "Experimental reuse of one field inversion slot" OFF)
 option(KRACKPOT_MUL_COMPACT "Experimental compact multiplication loops" OFF)
 option(KRACKPOT_MUL_COLUMN "Experimental column-wise full multiplication" OFF)
 set(KRACKPOT_MUL_PTX "0" CACHE STRING "Experimental multiplication PTX: 0 off, 1 product carry, 2 row sweeps, 3 columns")
@@ -88,6 +89,7 @@ set(EXPERIMENT_DEFINITIONS
     KRACKPOT_SHA_NOINLINE=$<BOOL:${KRACKPOT_SHA_NOINLINE}>
     KRACKPOT_RIPEMD_NOINLINE=$<BOOL:${KRACKPOT_RIPEMD_NOINLINE}>
     KRACKPOT_INVERSE_NOINLINE=$<BOOL:${KRACKPOT_INVERSE_NOINLINE}>
+    KRACKPOT_INVERSE_COMPACT=$<BOOL:${KRACKPOT_INVERSE_COMPACT}>
     KRACKPOT_MUL_COMPACT=$<BOOL:${KRACKPOT_MUL_COMPACT}>
     KRACKPOT_MUL_COLUMN=$<BOOL:${KRACKPOT_MUL_COLUMN}>
     KRACKPOT_MUL_PTX=${KRACKPOT_MUL_PTX}

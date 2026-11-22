@@ -540,17 +540,23 @@ static __device__
 #endif
 void fp_inv(const uint256_t *a, uint256_t *r) {
     static const uint32_t N[15] = {1, 1, 3, 3, 2, 11, 22, 44, 88, 44, 3, 23, 5, 3, 2};
+#if KRACKPOT_INVERSE_COMPACT
+    // Step 5 reads slot 3 for the last time before storing its replacement.
+    static const uint32_t M[15] = {0, 0, 2, 2, 1, 3, 3, 4, 5, 4, 2, 3, 0, 1, 0};
+    static const uint32_t ST[15] = {1, 2, 6, 6, 3, 3, 4, 5, 6, 6, 6, 6, 6, 6, 6};
+    uint256_t v[6];
+#else
     static const uint32_t M[15] = {0, 0, 2, 2, 1, 3, 4, 5, 6, 5, 2, 4, 0, 1, 0};
     static const uint32_t ST[15] = {1, 2, 7, 7, 3, 4, 5, 6, 7, 7, 7, 7, 7, 7, 7};
-
     uint256_t v[7];
+#endif
     v[0] = *a;
     uint256_t t = *a;
 
     for (int i = 0; i < 15; i++) {
         fp_sqr_n(&t, N[i]);
         fp_mul(&t, &v[M[i]], &t);
-        if (ST[i] < 7) v[ST[i]] = t;
+        if (ST[i] < sizeof(v) / sizeof(v[0])) v[ST[i]] = t;
     }
     *r = t;
 }

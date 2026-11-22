@@ -88,12 +88,14 @@ def main():
 #include "field_vectors.h"
 extern "C" void evaluate(const field_vector *v,uint32_t *r){evaluate_field(v,r);}
 ''')
-        for name,mul,reduce,shared,schedule in [('baseline',0,0,0,0),('column',1,0,0,0),('fused',0,1,0,0),('combined',1,1,0,0),('shared-pair',0,1,1,0),('stream-fold',0,1,0,2)]:
+        for name,mul,reduce,shared,schedule in [('baseline',0,0,0,0),('column',1,0,0,0),('fused',0,1,0,0),('combined',1,1,0,0),('shared-pair',0,1,1,0),('stream-fold',0,1,0,2),('compact-inverse',0,1,0,0)]:
             binary=folder/(name+'.so')
             subprocess.run(['c++','-O2','-std=c++17','-shared','-fPIC','-I'+str(ROOT/'include'),
                             '-I'+str(ROOT/'tests'),f'-DKRACKPOT_MUL_COLUMN={mul}',
                             f'-DKRACKPOT_REDUCE_FUSED={reduce}',f'-DKRACKPOT_POINT_SHARED={shared}',
-                            f'-DKRACKPOT_REDUCE_SCHEDULE={schedule}',str(source),'-o',str(binary)],check=True)
+                            f'-DKRACKPOT_REDUCE_SCHEDULE={schedule}',
+                            f'-DKRACKPOT_INVERSE_COMPACT={int(name == "compact-inverse")}',
+                            str(source),'-o',str(binary)],check=True)
             lib=ctypes.CDLL(str(binary));lib.evaluate.argtypes=[ctypes.POINTER(ctypes.c_uint32)]*2
             lib.evaluate.restype=None
             for i,row in enumerate(rows):

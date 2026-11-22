@@ -307,3 +307,38 @@ sudo python3 tools/profile_kernel.py \
   --ncu .local-tools/nsight-compute/root/usr/bin/ncu \
   --binary build-profile-ptx/krackpot_native --analysis all --allow-gpu
 ```
+
+### Inversion slot reuse and dispatch alignment
+
+The compact inverse reuses one 32-byte slot after its last read. An
+independent exponent replay verified that both table layouts compute
+`p-2` with 255 squarings and 15 multiplications. The suite adds the
+compact path to the Python field and curve oracle. All 19 CPU test
+groups passed. The rebuilt baseline matched the installed kernel's
+SASS instructions and encodings. Both builds have 34,384 static
+instructions and 88 registers per thread. Stack size fell from
+4,480 to 4,448 bytes.
+
+The same suite also compares 260,536,320 keys per launch against the
+268,435,456-key cap using the baseline executable for both. It runs
+four pairs in ABBAABBA order with two-second synthetic benchmarks.
+The different launch sizes do not require a change to the search
+scheduler or its checkpoint format.
+
+```sh
+python3 tools/optimization_suite.py --batch inversion --prepare
+python3 tools/optimization_suite.py --batch inversion --run --allow-gpu
+```
+
+Both builds passed the GPU hash, square/inverse, field/curve, and native
+pipeline checks. The guarded run completed 20 actions with a sampled peak
+of 75.17°C.
+
+| Change | Paired throughput gains | Median | Decision |
+| --- | --- | ---: | --- |
+| Compact inverse | +0.93%, −0.10% | +0.42% | Below screening threshold |
+| Aligned dispatch size | +10.11%, −9.90%, +0.26%, −0.22% | +0.02% | No consistent gain |
+
+The installed executable, checkpoints, and calibration files matched their
+pre-run hashes. Both comparisons measured short synthetic bursts.
+Local report: `runs/inversion-suite/run-20261122T191656.086732Z/report.json`.

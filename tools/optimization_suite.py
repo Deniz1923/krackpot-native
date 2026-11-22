@@ -28,7 +28,7 @@ DEFAULTS=dict(KRACKPOT_MAX_REGISTERS='96',KRACKPOT_BATCH_HALF='128',
               KRACKPOT_MUL_COLUMN='OFF',KRACKPOT_REDUCE_FUSED='OFF',KRACKPOT_MUL_PTX='0',
               KRACKPOT_SHA_NOINLINE='OFF',KRACKPOT_RIPEMD_NOINLINE='OFF',KRACKPOT_INVERSE_NOINLINE='OFF',
               KRACKPOT_SHA_SCHEDULE='0',KRACKPOT_RIPEMD_SCHEDULE='0',KRACKPOT_POINT_SHARED='OFF',
-              KRACKPOT_REDUCE_SCHEDULE='0')
+              KRACKPOT_REDUCE_SCHEDULE='0',KRACKPOT_INVERSE_COMPACT='OFF')
 
 def now():return datetime.datetime.now(datetime.timezone.utc).isoformat()
 def file_hash(path):return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -43,6 +43,10 @@ def source_fingerprint(root):
     return h.hexdigest()
 
 def candidates(batch='original'):
+    if batch=='inversion':
+        baseline=DEFAULTS|dict(KRACKPOT_HASH_NOINLINE='ON',KRACKPOT_REDUCE_FUSED='ON',KRACKPOT_MUL_PTX='3')
+        return [dict(name='baseline',build_tag='inversion-baseline',flags=baseline),
+                dict(name='compact',build_tag='inversion-compact',flags=baseline|dict(KRACKPOT_INVERSE_COMPACT='ON'))]
     if batch=='reduction':
         defaults=DEFAULTS|dict(KRACKPOT_HASH_NOINLINE='ON',KRACKPOT_REDUCE_FUSED='ON',KRACKPOT_MUL_PTX='3')
         return [dict(name=name,build_tag='reduction-'+name,flags=defaults|dict(KRACKPOT_REDUCE_SCHEDULE=str(i)))
@@ -222,7 +226,7 @@ def run_suite(resume=None,prepared_path=None):
     save_report(path,report);print(f'Report: {path}\nAC required throughout; cutoff {limit} C.',flush=True)
     sensor=ac_sensor();configs=data['configurations']
     def persist():save_report(path,report)
-    def action(action_id,name,kind,workdir=None):
+    def action(action_id,name,kind,workdir=None,benchmark_keys=None):
         if action_id in report['actions']:return report['actions'][action_id]
         validate_manifest(ROOT,data);require_ac();require_idle()
         before=cool_down(55,limit,sensor=sensor);require_ac();require_idle()
@@ -231,7 +235,7 @@ def run_suite(resume=None,prepared_path=None):
             command=[art[kind]['path'],'--allow-gpu',data['vectors'][kind]['path']]
         elif kind=='pipeline':command=[binary,'--selftest']
         elif kind=='resume':command=[binary,'--shuffle']
-        else:command=[binary,'--benchmark','2','--benchmark-keys',str(67108864 if kind=='screen' else 268435456)]
+        else:command=[binary,'--benchmark','2','--benchmark-keys',str(benchmark_keys or (67108864 if kind=='screen' else 268435456))]
         report['active']=dict(id=action_id,name=name,kind=kind,before=before);persist()
         print(f'{action_id}: {name}, start {before["temperature"]:.0f} C',flush=True)
         with tempfile.TemporaryDirectory(prefix='krackpot-suite-') as scratch:
@@ -306,6 +310,13 @@ def run_suite(resume=None,prepared_path=None):
                     elif count!=tested:raise ValueError('initial committed resume count mismatch')
                     previous=(lines,count);records.append(record)
                 report.setdefault('resume_verified',{})[name]=records;persist()
+        if data.get('batch')=='inversion':
+            rows=[]
+            for i,variant in enumerate(('cap','aligned','aligned','cap')*2):
+                keys=260536320 if variant=='aligned' else 268435456
+                entry=action(f'dispatch/{i}/{variant}','baseline','confirm',benchmark_keys=keys)
+                rows.append(entry|dict(name=variant))
+            report['dispatch_comparison']=summarize_pairs(rows,'cap','aligned')
         report.update(complete=True,finished_utc=now(),measured_winners=winners,
                       recommendation='No automatic promotion. Review confirmation, temperatures/clocks, and resume results.')
         report.pop('error',None);persist()
@@ -319,7 +330,7 @@ def main():
     modes=parser.add_mutually_exclusive_group(required=True)
     modes.add_argument('--plan',action='store_true');modes.add_argument('--prepare',action='store_true')
     modes.add_argument('--run',action='store_true');modes.add_argument('--resume',type=Path)
-    parser.add_argument('--batch',choices=('original','arithmetic','geometry','boundaries','mul-ptx','hash-scheduling','point-pairs','reduction'),default='original')
+    parser.add_argument('--batch',choices=('original','arithmetic','geometry','boundaries','mul-ptx','hash-scheduling','point-pairs','reduction','inversion'),default='original')
     parser.add_argument('--allow-gpu',action='store_true');args=parser.parse_args()
     prepared_path=PREPARED if args.batch=='original' else ROOT/f'runs/{args.batch}-suite/prepared.json'
     if args.plan:

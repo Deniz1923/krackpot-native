@@ -66,6 +66,7 @@ def build_configuration(binary):
             'KRACKPOT_SHA_SCHEDULE','KRACKPOT_RIPEMD_SCHEDULE',
             'KRACKPOT_POINT_SHARED',
             'KRACKPOT_SHA_NOINLINE','KRACKPOT_RIPEMD_NOINLINE','KRACKPOT_INVERSE_NOINLINE',
+            'KRACKPOT_INVERSE_COMPACT',
             'KRACKPOT_BLOCK_SIZE','CMAKE_CUDA_FLAGS','CMAKE_BUILD_TYPE'}
     result={}
     for line in cache.read_text().splitlines():
