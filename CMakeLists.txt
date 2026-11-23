@@ -54,6 +54,28 @@ set(KRACKPOT_MAX_REGISTERS "64" CACHE STRING "CUDA register cap; 0 lets the comp
 if(NOT KRACKPOT_MAX_REGISTERS MATCHES "^[0-9]+$" OR KRACKPOT_MAX_REGISTERS GREATER 255)
     message(FATAL_ERROR "KRACKPOT_MAX_REGISTERS must be 0..255")
 endif()
+option(KRACKPOT_SPLIT_KERNELS "Experimental split curve-generation and hashing CUDA kernels" OFF)
+set(KRACKPOT_SPLIT_BUFFER_KEYS "33554432" CACHE STRING "Bounded split-kernel key buffer capacity (multiple of 32)")
+set(KRACKPOT_HASH_BLOCK_SIZE "128" CACHE STRING "Split hash kernel threads per block: 64, 128, 256")
+set(KRACKPOT_HASH_MAX_REGISTERS "64" CACHE STRING "Split hash kernel CUDA register cap; 0 lets the compiler choose")
+set(KRACKPOT_HASH_KEYS_PER_THREAD "1" CACHE STRING "Split hash kernel keys per thread: 1, 2, 4, 8")
+if(NOT KRACKPOT_SPLIT_BUFFER_KEYS MATCHES "^[0-9]+$" OR KRACKPOT_SPLIT_BUFFER_KEYS LESS 65792 OR KRACKPOT_SPLIT_BUFFER_KEYS GREATER 268435456)
+    message(FATAL_ERROR "KRACKPOT_SPLIT_BUFFER_KEYS must be 65792..268435456")
+endif()
+math(EXPR KRACKPOT_SPLIT_BUFFER_MOD "${KRACKPOT_SPLIT_BUFFER_KEYS} % 32")
+if(NOT KRACKPOT_SPLIT_BUFFER_MOD EQUAL 0)
+    message(FATAL_ERROR "KRACKPOT_SPLIT_BUFFER_KEYS must be a multiple of 32")
+endif()
+math(EXPR KRACKPOT_MIN_SPLIT_BUFFER "${KRACKPOT_BLOCK_SIZE} * ${KRACKPOT_BATCHES_PER_THREAD} * (2 * ${KRACKPOT_BATCH_HALF} + 1)")
+if(KRACKPOT_SPLIT_KERNELS AND KRACKPOT_SPLIT_BUFFER_KEYS LESS KRACKPOT_MIN_SPLIT_BUFFER)
+    message(FATAL_ERROR "KRACKPOT_SPLIT_BUFFER_KEYS (${KRACKPOT_SPLIT_BUFFER_KEYS}) must cover at least one workgroup (${KRACKPOT_MIN_SPLIT_BUFFER} keys)")
+endif()
+if(NOT KRACKPOT_HASH_BLOCK_SIZE MATCHES "^(64|128|256)$" OR NOT KRACKPOT_HASH_KEYS_PER_THREAD MATCHES "^(1|2|4|8)$")
+    message(FATAL_ERROR "Unsupported split hash kernel configuration")
+endif()
+if(NOT KRACKPOT_HASH_MAX_REGISTERS MATCHES "^[0-9]+$" OR KRACKPOT_HASH_MAX_REGISTERS GREATER 255)
+    message(FATAL_ERROR "KRACKPOT_HASH_MAX_REGISTERS must be 0..255")
+endif()
 
 set(C_SOURCES
     src/main.c
@@ -70,6 +92,9 @@ set(C_SOURCES
 set(CUDA_SOURCES
     src/search_kernel.cu
 )
+if(KRACKPOT_SPLIT_KERNELS)
+    list(APPEND CUDA_SOURCES src/hash_kernel.cu)
+endif()
 
 add_executable(krackpot_native ${C_SOURCES} ${CUDA_SOURCES})
 
@@ -95,6 +120,10 @@ set(EXPERIMENT_DEFINITIONS
     KRACKPOT_MUL_PTX=${KRACKPOT_MUL_PTX}
     KRACKPOT_REDUCE_FUSED=$<BOOL:${KRACKPOT_REDUCE_FUSED}>
     KRACKPOT_REDUCE_SCHEDULE=${KRACKPOT_REDUCE_SCHEDULE}
+    KRACKPOT_SPLIT_KERNELS=$<BOOL:${KRACKPOT_SPLIT_KERNELS}>
+    SPLIT_BUFFER_KEYS=${KRACKPOT_SPLIT_BUFFER_KEYS}u
+    HASH_BLOCK_SIZE=${KRACKPOT_HASH_BLOCK_SIZE}
+    HASH_KEYS_PER_THREAD=${KRACKPOT_HASH_KEYS_PER_THREAD}
     WORKGROUP_SIZE=${KRACKPOT_BLOCK_SIZE})
 target_compile_definitions(krackpot_native PRIVATE ${EXPERIMENT_DEFINITIONS})
 
@@ -107,7 +136,14 @@ target_compile_options(krackpot_native PRIVATE
     $<$<COMPILE_LANGUAGE:CUDA>:--use_fast_math>
 )
 
-if(KRACKPOT_MAX_REGISTERS GREATER 0)
+if(KRACKPOT_SPLIT_KERNELS)
+    if(KRACKPOT_MAX_REGISTERS GREATER 0)
+        set_source_files_properties(src/search_kernel.cu PROPERTIES COMPILE_OPTIONS "-maxrregcount=${KRACKPOT_MAX_REGISTERS}")
+    endif()
+    if(KRACKPOT_HASH_MAX_REGISTERS GREATER 0)
+        set_source_files_properties(src/hash_kernel.cu PROPERTIES COMPILE_OPTIONS "-maxrregcount=${KRACKPOT_HASH_MAX_REGISTERS}")
+    endif()
+elseif(KRACKPOT_MAX_REGISTERS GREATER 0)
     target_compile_options(krackpot_native PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-maxrregcount=${KRACKPOT_MAX_REGISTERS}>)
 endif()
 
@@ -168,6 +204,11 @@ if(BUILD_TESTING)
     target_compile_definitions(test_coordinator_checkpoint128 PRIVATE WORKGROUP_SIZE=128)
     target_include_directories(test_coordinator_checkpoint128 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_cuda ${CMAKE_CURRENT_SOURCE_DIR}/include)
     add_test(NAME coordinator_checkpoint_cpu128 COMMAND test_coordinator_checkpoint128)
+    add_executable(test_coordinator_checkpoint_split tests/test_coordinator_checkpoint.c
+        ${PROGRESS_TEST_SOURCES} src/schedule.c src/coverage.c src/secp256k1_cpu.c src/uint256_host.c)
+    target_compile_definitions(test_coordinator_checkpoint_split PRIVATE KRACKPOT_SPLIT_KERNELS=1 SPLIT_BUFFER_KEYS=262144u)
+    target_include_directories(test_coordinator_checkpoint_split PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_cuda ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    add_test(NAME coordinator_checkpoint_cpu_split COMMAND test_coordinator_checkpoint_split)
     add_executable(test_checkpoint_model tests/test_checkpoint_model.c src/schedule.c src/coverage.c ${PROGRESS_TEST_SOURCES})
     target_include_directories(test_checkpoint_model PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     add_test(NAME checkpoint_model COMMAND test_checkpoint_model)

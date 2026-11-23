@@ -13,6 +13,10 @@ int scalar_mul_cpu(const uint256_t *,uint256_t *,uint256_t *);
 static coordinator_t *active;
 static int dispatch_error,invalid_hit,launches,emulate_selftest;
 static uint256_t captured_key;
+#if KRACKPOT_SPLIT_KERNELS
+static uint32_t last_tile_start,last_tile_threads,last_tile_stride;
+static int curve_pending;
+#endif
 static int capture_scalar(const uint256_t *key,uint256_t *x,uint256_t *y){
     captured_key=*key;return scalar_mul_cpu(key,x,y);
 }
@@ -34,6 +38,47 @@ cudaError_t cudaDeviceSynchronize(void){return 0;}
 cudaError_t cudaDeviceReset(void){assert(!"unexpected recovery/reset in CPU test");return 1;}
 cudaError_t cudaGetLastError(void){return 0;}
 const char *cudaGetErrorString(cudaError_t e){(void)e;return "injected CPU dispatch failure";}
+#if KRACKPOT_SPLIT_KERNELS
+int launch_curve_kernel(const uint256_t *a,const uint256_t *b,uint32_t stride,
+                        const uint256_t *ox,const uint256_t *oy,
+                        const uint256_t *kx,const uint256_t *ky,
+                        const split_pubkey_buffer_t *buf,
+                        uint32_t tile_workgroups,uint32_t tile_thread_start,uint32_t valid){
+    (void)a;(void)b;(void)ox;(void)oy;(void)kx;(void)ky;(void)valid;
+    assert(buf && buf->capacity>=tile_workgroups*WORKGROUP_SIZE*stride);
+    assert(!curve_pending);
+    curve_pending=1;
+    last_tile_start=tile_thread_start;
+    last_tile_threads=tile_workgroups*WORKGROUP_SIZE;
+    last_tile_stride=stride;
+    return 0;
+}
+int launch_hash_kernel(const split_pubkey_buffer_t *buf,const uint32_t *target,
+                       uint32_t stride,uint32_t tile_thread_start,uint32_t tile_threads,
+                       uint32_t tile_max_k,uint32_t valid,uint32_t *count,uint32_t *results){
+    (void)buf;(void)target;
+    assert(curve_pending);
+    assert(tile_thread_start==last_tile_start && tile_threads==last_tile_threads && stride==last_tile_stride);
+    assert(tile_max_k>0 && tile_max_k<=stride);
+    curve_pending=0;
+    if(emulate_selftest){
+        __uint128_t key=0;
+        for(int i=3;i>=0;i--)key=(key<<32)|captured_key.limbs[i];
+        __uint128_t base=key>=((__uint128_t)1<<70)?((__uint128_t)1<<70):258;
+        __uint128_t offset=key-base;
+        if(offset<valid){
+            uint32_t tid=(uint32_t)(offset/stride);
+            uint32_t koff=(uint32_t)(offset%stride);
+            if(tid>=tile_thread_start && tid<tile_thread_start+tile_threads && koff<tile_max_k){
+                uint32_t idx=(*count)++;
+                if(idx<MAX_HITS){results[idx*2]=tid;results[idx*2+1]=koff;}
+            }
+        }
+        return 0;
+    }
+    launches++;*count=invalid_hit?1:0;results[0]=results[1]=0;return 0;
+}
+#else
 int launch_search_kernel(const uint256_t *a,const uint256_t *b,const uint32_t *target,
                          uint32_t stride,const uint256_t *ox,const uint256_t *oy,
                          const uint256_t *kx,const uint256_t *ky,uint32_t *count,uint32_t *results,
@@ -51,6 +96,7 @@ int launch_search_kernel(const uint256_t *a,const uint256_t *b,const uint32_t *t
     }
     launches++;*count=invalid_hit?1:0;results[0]=results[1]=0;return 0;
 }
+#endif
 
 int main(void){
     char dir[]="/tmp/krackpot-coordinator-cpu-XXXXXX";assert(mkdtemp(dir));
@@ -60,6 +106,9 @@ int main(void){
         coordinator_t coord={0};uint256_t bx,by;uint32_t target[5],output[1+2*MAX_HITS]={0};
         uint8_t host[OUTPUT_BYTES];coord.d_base_x=&bx;coord.d_base_y=&by;
         coord.d_target_pkh=target;coord.d_output=output;coord.h_output=host;
+#if KRACKPOT_SPLIT_KERNELS
+        coord.split_buf.capacity=SPLIT_BUFFER_KEYS;
+#endif
         coord.tables[0].stride=1;coord.table_count=1;coord.keys_per_dispatch=64;
         coordinator_configure_search(&coord,start,start+1000,NULL,path);
         coordinator_configure_order(&coord,shuffled);active=&coord;

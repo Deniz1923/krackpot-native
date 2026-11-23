@@ -253,4 +253,18 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(base['KRACKPOT_RIPEMD_SCHEDULE'],'0')
         self.assertEqual({k for k,v in configs[1]['flags'].items() if v!=base[k]},{'KRACKPOT_POINT_SHARED'})
 
+    def test_split_kernels_batch_uses_promoted_baseline_and_bounded_split_variants(self):
+        configs=module().candidates('split-kernels');base=configs[0]['flags']
+        self.assertEqual(configs[0]['name'],'baseline')
+        self.assertEqual(base['KRACKPOT_SPLIT_KERNELS'],'OFF')
+        self.assertEqual(base['KRACKPOT_MUL_PTX'],'3')
+        self.assertEqual(base['KRACKPOT_REDUCE_FUSED'],'ON')
+        self.assertEqual(base['KRACKPOT_HASH_NOINLINE'],'ON')
+        self.assertGreaterEqual(len(configs),5)
+        for c in configs[1:]:
+            self.assertEqual(c['flags']['KRACKPOT_SPLIT_KERNELS'],'ON')
+            self.assertEqual(c['flags']['KRACKPOT_MUL_PTX'],'3')
+            self.assertEqual(c['flags']['KRACKPOT_REDUCE_FUSED'],'ON')
+            self.assertTrue(c['build_tag'].startswith('split-'))
+
 if __name__=='__main__':unittest.main()

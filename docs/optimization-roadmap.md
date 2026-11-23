@@ -9,16 +9,17 @@ preset and rebuild instructions are in the [range and tuning guide](krackpot-nat
 The earlier separate-hash and fused-reduction promotions remain documented in
 their dated reports. [PTX results](multiplication-ptx-experiments-2026-11-15.md)
 
-**Next high-upside experiment: split curve generation and hashing (item 18).**
-Prototype two kernels with a bounded compressed-public-key buffer. Preserve
-each key's exact offset through both stages, including partial dispatches and
-exclusion boundaries. Verify synthetic hits across the buffer and at its ends,
-plus exact-tail behavior and checkpoint continuation. Benchmark end-to-end
-keys/s including the buffer write, read, and both launches. Evaluate per-stage
-block sizes and register pressure against the current one-kernel build.
-Hashing is about 60% of executed warp instructions in the current profile.
-The percentage is an instruction attribution, and no split-kernel speedup
-has been measured.
+**Latest completed experiment: split curve generation and hashing (item 18).**
+All six split-kernel configurations (varying curve/hash register caps, hash
+block sizes, rolling SHA, and hash keys-per-thread with a bounded 32.125 B/key
+coalesced buffer) passed expanded GPU correctness and cross-build shuffled
+checkpoint continuation, but lost both ABBA screening pairs against the
+promoted single-kernel build (median −5.00% to −15.87%). Production was
+retained. See the [split-kernel experiment report](split-kernel-experiments-2026-11-23.md).
+Inspection of the isolated hash kernel's SASS also identified 160 `LDL`
+local-memory loads per hash in `ripemd160_sha32` caused by `__constant__`
+index tables (`RM_R_L`/`RM_R_R`) preventing register promotion of `X[16]`—a
+concrete next candidate for the single-kernel build.
 
 | # | Proposal | Purpose and decision gate |
 | --- | --- | --- |
@@ -39,7 +40,7 @@ has been measured.
 | 15 | Table placement and alias information | Test constant/read-only tables and justified restricted pointers. Measure address/load instruction and register costs; old profiles do not show DRAM saturation. |
 | 16 | Dispatch size/alignment | [Compared 260,536,320 keys per launch with the current cap](arithmetic-experiments.md#inversion-slot-reuse-and-dispatch-alignment). Four paired synthetic runs yielded +0.02% median with mixed results. Other launch sizes remain untested. |
 | 17 | Reuse point state across dispatches | Bounded ephemeral cache within contiguous work; invalidate it for changed positions, geometry or device state. Ordinary saved key positions must still reconstruct everything after restart. |
-| 18 | Separate curve and hash kernels | Next high-upside experiment. Use bounded buffers and independently tune the two kernels. Measure end-to-end throughput and exact offset coverage. |
+| 18 | Separate curve and hash kernels | Completed [split-kernel batch](split-kernel-experiments-2026-11-23.md): coalesced 32.125 B/key bounded buffer and six per-stage register/block variants passed GPU oracles, tile-boundary/exact-tail checks and cross-build checkpoint resume, but lost ABBA screening (median −5.00% to −15.87%). Production retained; option stays off by default. |
 | 19 | Cooperative arithmetic/inversion | Research warp-cooperative alternatives. Fewer scalar operations do not automatically mean fewer SIMD instructions; synchronization and underused lanes can lose performance. |
 | 20 | Durable private solution-file saving | Checked writes, private permissions, atomic replacement, file/directory fsync and failure reporting. Retain recoverable search progress if output fails. |
 | 21 | Previous-good checkpoint generation | Recover from a corrupt newest file using a validated older generation. Preserve policy/seed identity and make any replay explicit. No silent restart from zero. |

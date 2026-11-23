@@ -21,6 +21,7 @@ followed by `--plan`, `--prepare`, or `--run --allow-gpu`.
 | `point-pairs` | [Shared affine point inputs](paired-point-experiment-2026-11-15.md) |
 | `reduction` | [PTX carries and streaming reduction](arithmetic-experiments.md#reduction-after-ptx-column-multiplication) |
 | `inversion` | [Inversion slot reuse and dispatch alignment](arithmetic-experiments.md#inversion-slot-reuse-and-dispatch-alignment) |
+| `split-kernels` | [Split curve generation and hashing kernels](split-kernel-experiments-2026-11-23.md) |
 
 ## Commands
 

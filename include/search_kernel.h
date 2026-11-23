@@ -21,7 +21,34 @@
 #define KEYS_PER_THREAD (BATCHES_PER_THREAD * BATCH_KEYS)
 #define MAX_HITS 16
 
+#ifndef KRACKPOT_SPLIT_KERNELS
+#define KRACKPOT_SPLIT_KERNELS 0
+#endif
+#ifndef SPLIT_BUFFER_KEYS
+#define SPLIT_BUFFER_KEYS 33554432u /* 32 Mi keys (~1.004 GiB coalesced buffer) */
+#endif
+#ifndef HASH_BLOCK_SIZE
+#define HASH_BLOCK_SIZE 128
+#endif
+#ifndef HASH_KEYS_PER_THREAD
+#define HASH_KEYS_PER_THREAD 1
+#endif
+
 #define OUTPUT_BYTES (4 + MAX_HITS * 8) /* count + (thread_id, key_offset) pairs */
+
+typedef struct {
+    void *d_x_lo;       /* capacity * 16 bytes: limbs[0..3] (uint4) */
+    void *d_x_hi;       /* capacity * 16 bytes: limbs[4..7] (uint4) */
+    uint32_t *d_parity; /* (capacity / 32) * 4 bytes: bit-packed y parity */
+    uint32_t capacity;  /* key capacity (multiple of 32) */
+} split_pubkey_buffer_t;
+
+typedef struct {
+    uint32_t wg_start;
+    uint32_t wg_count;
+    uint32_t thread_start;
+    uint32_t thread_count;
+} split_tile_t;
 
 #ifdef __CUDACC__
 __host__ __device__
@@ -31,6 +58,50 @@ static inline uint32_t search_thread_keys(uint32_t requested, uint32_t stride, u
     if(offset>=requested)return 0;
     uint32_t left=requested-(uint32_t)offset;
     return left<stride?left:stride;
+}
+
+static inline uint32_t split_max_tile_workgroups(uint32_t buffer_keys,
+                                                 uint32_t workgroup_size,
+                                                 uint32_t keys_per_thread) {
+    uint64_t keys_per_wg = (uint64_t)workgroup_size * keys_per_thread;
+    if (keys_per_wg == 0 || buffer_keys < keys_per_wg) return 0;
+    uint64_t max_wg = (uint64_t)buffer_keys / keys_per_wg;
+    return max_wg > UINT32_MAX ? UINT32_MAX : (uint32_t)max_wg;
+}
+
+static inline uint32_t split_tile_count(uint32_t workgroups,
+                                        uint32_t buffer_keys,
+                                        uint32_t workgroup_size,
+                                        uint32_t keys_per_thread) {
+    if (workgroups == 0) return 0;
+    uint32_t max_wg = split_max_tile_workgroups(buffer_keys, workgroup_size, keys_per_thread);
+    if (max_wg == 0) return 0;
+    return (workgroups + max_wg - 1u) / max_wg;
+}
+
+static inline split_tile_t split_tile_at(uint32_t workgroups,
+                                         uint32_t tile_count,
+                                         uint32_t tile_index,
+                                         uint32_t workgroup_size) {
+    uint32_t base_wg = workgroups / tile_count;
+    uint32_t extra = workgroups % tile_count;
+    uint32_t wg_start = tile_index * base_wg + (tile_index < extra ? tile_index : extra);
+    uint32_t wg_count = base_wg + (tile_index < extra ? 1u : 0u);
+    split_tile_t tile;
+    tile.wg_start = wg_start;
+    tile.wg_count = wg_count;
+    tile.thread_start = wg_start * workgroup_size;
+    tile.thread_count = wg_count * workgroup_size;
+    return tile;
+}
+
+#ifdef __CUDACC__
+__host__ __device__
+#endif
+static inline size_t split_buffer_slot(uint32_t key_offset,
+                                       uint32_t tile_threads,
+                                       uint32_t local_thread) {
+    return (size_t)key_offset * tile_threads + local_thread;
 }
 
 #ifdef __cplusplus
@@ -56,6 +127,36 @@ int launch_search_kernel(const uint256_t *d_base_x,
                          uint32_t *d_results,
                          uint32_t workgroups,
                          uint32_t valid_keys);
+
+/*
+ * Split-pipeline stage 1: generate compressed public keys for one tile into
+ * the bounded buffer on the default stream.
+ */
+int launch_curve_kernel(const uint256_t *d_base_x,
+                        const uint256_t *d_base_y,
+                        uint32_t keys_per_thread,
+                        const uint256_t *d_offset_table_x,
+                        const uint256_t *d_offset_table_y,
+                        const uint256_t *d_kg_table_x,
+                        const uint256_t *d_kg_table_y,
+                        const split_pubkey_buffer_t *buf,
+                        uint32_t tile_workgroups,
+                        uint32_t tile_thread_start,
+                        uint32_t valid_keys);
+
+/*
+ * Split-pipeline stage 2: hash compressed public keys for one tile from the
+ * bounded buffer and record any target matches with exact (thread_id, offset).
+ */
+int launch_hash_kernel(const split_pubkey_buffer_t *buf,
+                       const uint32_t *d_target_pkh,
+                       uint32_t keys_per_thread,
+                       uint32_t tile_thread_start,
+                       uint32_t tile_threads,
+                       uint32_t tile_max_k,
+                       uint32_t valid_keys,
+                       uint32_t *d_found_count,
+                       uint32_t *d_results);
 
 #ifdef __cplusplus
 }

@@ -67,6 +67,9 @@ struct coordinator_s {
     uint256_t *d_kg_y;
     uint32_t *d_output;
     uint8_t *h_output;
+#if KRACKPOT_SPLIT_KERNELS
+    split_pubkey_buffer_t split_buf;
+#endif
 
     offset_entry_t tables[MAX_TABLE_CACHE];
     int table_count;
@@ -152,6 +155,12 @@ static void forget_device_pointers(coordinator_t *coord) {
     coord->d_kg_x = NULL;
     coord->d_kg_y = NULL;
     coord->d_output = NULL;
+#if KRACKPOT_SPLIT_KERNELS
+    coord->split_buf.d_x_lo = NULL;
+    coord->split_buf.d_x_hi = NULL;
+    coord->split_buf.d_parity = NULL;
+    coord->split_buf.capacity = 0;
+#endif
     coord->table_count = 0;
 }
 
@@ -164,6 +173,11 @@ static void release_device(coordinator_t *coord) {
     if (coord->d_kg_x) cudaFree(coord->d_kg_x);
     if (coord->d_kg_y) cudaFree(coord->d_kg_y);
     if (coord->d_output) cudaFree(coord->d_output);
+#if KRACKPOT_SPLIT_KERNELS
+    if (coord->split_buf.d_x_lo) cudaFree(coord->split_buf.d_x_lo);
+    if (coord->split_buf.d_x_hi) cudaFree(coord->split_buf.d_x_hi);
+    if (coord->split_buf.d_parity) cudaFree(coord->split_buf.d_parity);
+#endif
 
     for (int i = 0; i < coord->table_count; i++) {
         if (coord->tables[i].d_x) cudaFree(coord->tables[i].d_x);
@@ -221,6 +235,19 @@ static int alloc_device(coordinator_t *coord) {
     if (err != cudaSuccess) goto fail;
     err = cudaMalloc((void **)&coord->d_output, OUTPUT_BYTES);
     if (err != cudaSuccess) goto fail;
+#if KRACKPOT_SPLIT_KERNELS
+    {
+        size_t vec_bytes = (size_t)SPLIT_BUFFER_KEYS * 16u;
+        size_t parity_bytes = ((size_t)SPLIT_BUFFER_KEYS / 32u) * sizeof(uint32_t);
+        err = cudaMalloc(&coord->split_buf.d_x_lo, vec_bytes);
+        if (err != cudaSuccess) goto fail;
+        err = cudaMalloc(&coord->split_buf.d_x_hi, vec_bytes);
+        if (err != cudaSuccess) goto fail;
+        err = cudaMalloc((void **)&coord->split_buf.d_parity, parity_bytes);
+        if (err != cudaSuccess) goto fail;
+        coord->split_buf.capacity = SPLIT_BUFFER_KEYS;
+    }
+#endif
 
     err=cudaEventCreate(&coord->start_event);if(err!=cudaSuccess)goto fail;
     err=cudaEventCreate(&coord->stop_event);if(err!=cudaSuccess)goto fail;
@@ -452,6 +479,39 @@ static int run_dispatch(coordinator_t *coord,
     err = cudaEventRecord(start_event, 0);
     if (err != cudaSuccess) goto fail;
 
+#if KRACKPOT_SPLIT_KERNELS
+    {
+        uint32_t tiles = split_tile_count(part.workgroups, coord->split_buf.capacity,
+                                          WORKGROUP_SIZE, part.keys_per_thread);
+        if (tiles == 0u) {
+            fprintf(stderr, "Split buffer capacity (%u) is smaller than one workgroup (%u keys)\n",
+                    coord->split_buf.capacity, WORKGROUP_SIZE * part.keys_per_thread);
+            goto fail;
+        }
+        for (uint32_t ti = 0; ti < tiles; ti++) {
+            split_tile_t tile = split_tile_at(part.workgroups, tiles, ti, WORKGROUP_SIZE);
+            uint32_t tile_max_k = search_thread_keys(desired_keys, part.keys_per_thread,
+                                                     tile.thread_start);
+            if (tile_max_k == 0u) continue;
+            int launch_err = launch_curve_kernel(
+                coord->d_base_x, coord->d_base_y, part.keys_per_thread,
+                table->d_x, table->d_y, coord->d_kg_x, coord->d_kg_y,
+                &coord->split_buf, tile.wg_count, tile.thread_start, desired_keys);
+            if (launch_err != 0) {
+                err = (cudaError_t)launch_err;
+                goto fail;
+            }
+            launch_err = launch_hash_kernel(
+                &coord->split_buf, coord->d_target_pkh, part.keys_per_thread,
+                tile.thread_start, tile.thread_count, tile_max_k, desired_keys,
+                coord->d_output, coord->d_output + 1);
+            if (launch_err != 0) {
+                err = (cudaError_t)launch_err;
+                goto fail;
+            }
+        }
+    }
+#else
     {
         int launch_err = launch_search_kernel(
             coord->d_base_x, coord->d_base_y, coord->d_target_pkh,
@@ -463,6 +523,7 @@ static int run_dispatch(coordinator_t *coord,
             goto fail;
         }
     }
+#endif
 
     err = cudaEventRecord(stop_event, 0);
     if (err != cudaSuccess) goto fail;
@@ -930,6 +991,10 @@ int coordinator_selftest(int device_id) {
     fails += gpu_test_case(coord,&chunk,&base_x,&base_y,tail_keys,tail_thread,0,1);
     fails += gpu_test_case(coord,&chunk,&base_x,&base_y,tail_keys,tail_thread,1,0);
 
+    /* Single-key dispatch: exact exclusion boundary, no overrun into thread 1. */
+    fails += gpu_test_case(coord, &chunk, &base_x, &base_y, 1, 0, 0, 1);
+    fails += gpu_test_case(coord, &chunk, &base_x, &base_y, 1, 1, 0, 0);
+
     /* Real-range coordinates and the fully calibrated dispatch size. */
     printf("\nGPU pipeline selftest (chunk start 2^70)\n");
     uint256_t chunk_hi, base_hi_x, base_hi_y;
@@ -944,8 +1009,29 @@ int coordinator_selftest(int device_id) {
     fails += gpu_test_case(coord, &chunk_hi, &base_hi_x, &base_hi_y,
                            desired_514, 0, 2, 1);
     fails += gpu_test_case(coord, &chunk_hi, &base_hi_x, &base_hi_y,
+                           MAX_KEYS_PER_DISPATCH, 0, 0, 1);
+    {
+        partition_t max_part;
+        if (partition(MAX_KEYS_PER_DISPATCH, &max_part) == 0) {
+            uint32_t tiles = split_tile_count(max_part.workgroups, SPLIT_BUFFER_KEYS,
+                                              WORKGROUP_SIZE, max_part.keys_per_thread);
+            if (tiles > 1u) {
+                split_tile_t t0 = split_tile_at(max_part.workgroups, tiles, 0u, WORKGROUP_SIZE);
+                split_tile_t t1 = split_tile_at(max_part.workgroups, tiles, 1u, WORKGROUP_SIZE);
+                fails += gpu_test_case(coord, &chunk_hi, &base_hi_x, &base_hi_y,
+                                       MAX_KEYS_PER_DISPATCH, t0.thread_count - 1u,
+                                       max_part.keys_per_thread - 1u, 1);
+                fails += gpu_test_case(coord, &chunk_hi, &base_hi_x, &base_hi_y,
+                                       MAX_KEYS_PER_DISPATCH, t1.thread_start, 0u, 1);
+            }
+        }
+    }
+    fails += gpu_test_case(coord, &chunk_hi, &base_hi_x, &base_hi_y,
                            MAX_KEYS_PER_DISPATCH, (MAX_KEYS_PER_DISPATCH-1)/KEYS_PER_THREAD,
                            (MAX_KEYS_PER_DISPATCH-1)%KEYS_PER_THREAD, 1);
+    fails += gpu_test_case(coord, &chunk_hi, &base_hi_x, &base_hi_y,
+                           MAX_KEYS_PER_DISPATCH, MAX_KEYS_PER_DISPATCH/KEYS_PER_THREAD,
+                           MAX_KEYS_PER_DISPATCH%KEYS_PER_THREAD, 0);
 
     coordinator_cleanup(coord);
 
