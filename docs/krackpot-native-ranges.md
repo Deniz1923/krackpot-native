@@ -123,9 +123,19 @@ eliminated 160 `LDL`, 160 `ULEA`, and 80 `ULDC` per hash, won all four
 confirmation pairs against the PTX build (median paired gain 9.83%, reaching up
 to 1,169.66 Mkeys/s in short bursts), passed 16,644 independent GPU hash vectors
 and cross-build shuffled checkpoint continuation, and was promoted into
-`build-reg96` and the `production-sm89` preset. The launcher now uses the exact
-GPU-tested winner, with its existing checkpoint path. See
+`build-reg96` and the `production-sm89` preset. See
 [`constexpr` RIPEMD-160 results and promotion](ripemd-const-experiments-2026-11-23.md).
+
+Later on 2026-11-23, PTX carry-chain field add/sub (`KRACKPOT_ADD_PTX=ON`)
+combined with compact PTX final reduction (`KRACKPOT_REDUCE_COMPACT=ON`) cut
+static SASS by 34.3% (`33,744 -> 22,176`) and static branches by 96.8%
+(`1,203 -> 39`), won all four confirmation pairs against the `constexpr`-RIPEMD
+build (median paired gain 10.82%, pairs +7.93% to +13.46%, reaching up to
+1,248.37 Mkeys/s in short bursts), passed 56,139 independent GPU field/curve/
+add/sub/neg vectors and cross-build shuffled checkpoint continuation, and was
+promoted into `build-reg96` and the `production-sm89` preset. The launcher now
+uses the exact GPU-tested winner, with its existing checkpoint path. See
+[PTX field add/sub and compact reduction results and promotion](field-ptx-experiments-2026-11-23.md).
 
 The legacy register-comparison script below now records complete CMake configurations because the standard/optimized builds also differ in kernel geometry. It does not monitor temperatures during each run. For temperature-controlled experiments, use `python3 tools/tune_kernel.py --build-only`, then explicitly `python3 tools/tune_kernel.py --allow-gpu`; see the [tuning audit](optimization-audit-2026-11-03.md). The tuning harness uses short bursts, cooldowns, a device-derived cutoff and telemetry-failure termination.
 
