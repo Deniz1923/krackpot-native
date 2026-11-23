@@ -113,11 +113,19 @@ continuation. Production now additionally enables `KRACKPOT_REDUCE_FUSED=ON`;
 column multiplication stays off. See [arithmetic results](arithmetic-experiments.md).
 
 On 2026-11-15, PTX column multiplication won all four confirmation pairs against
-the fused-reduction build (median gain16.30%), passed expanded independent GPU
+the fused-reduction build (median gain 16.30%), passed expanded independent GPU
 oracles and cross-build checkpoint continuation, and was promoted with
-`KRACKPOT_MUL_PTX=3`. The older C++ column option remains off. The launcher now
-uses the exact GPU-tested winner, with its existing checkpoint path. See
+`KRACKPOT_MUL_PTX=3`. The older C++ column option remains off. See
 [PTX results and promotion](multiplication-ptx-experiments-2026-11-15.md).
+
+On 2026-11-23, `constexpr` interleaved RIPEMD-160 tables (`KRACKPOT_RIPEMD_SCHEDULE=3`)
+eliminated 160 `LDL`, 160 `ULEA`, and 80 `ULDC` per hash, won all four
+confirmation pairs against the PTX build (median paired gain 9.83%, reaching up
+to 1,169.66 Mkeys/s in short bursts), passed 16,644 independent GPU hash vectors
+and cross-build shuffled checkpoint continuation, and was promoted into
+`build-reg96` and the `production-sm89` preset. The launcher now uses the exact
+GPU-tested winner, with its existing checkpoint path. See
+[`constexpr` RIPEMD-160 results and promotion](ripemd-const-experiments-2026-11-23.md).
 
 The legacy register-comparison script below now records complete CMake configurations because the standard/optimized builds also differ in kernel geometry. It does not monitor temperatures during each run. For temperature-controlled experiments, use `python3 tools/tune_kernel.py --build-only`, then explicitly `python3 tools/tune_kernel.py --allow-gpu`; see the [tuning audit](optimization-audit-2026-11-03.md). The tuning harness uses short bursts, cooldowns, a device-derived cutoff and telemetry-failure termination.
 

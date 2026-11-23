@@ -88,6 +88,28 @@ into `build-reg96` and the `production-sm89` preset upon explicit approval.
 Production binary, root calibration, and both Puzzle 71 checkpoints remained
 unchanged throughout this experiment.
 
+## Production promotion, 2026-11-23
+
+Following the user's request to promote, the `production-sm89` preset in
+`CMakePresets.json` was updated with `KRACKPOT_RIPEMD_SCHEDULE=3`, `build-reg96`
+was reconfigured and rebuilt from that preset, and the exact frozen GPU-tested
+executable above was atomically installed at `build-reg96/krackpot_native` with
+its SHA-256 verified before and after installation:
+
+```text
+d42810d8f97ddb25ecfd5e91f12d7d7a4a9c55e5df93e9d55668a0c4b60f8f30
+```
+
+The installed executable passed `--selftest-cpu`, `./run-krackpot.sh --dry-run`
+and `--plan` selected it under the existing shared Puzzle 71 checkpoint, and
+`build-reg96` passed all 20 CPU CTest groups. Calibration and both real
+checkpoint files retained identical SHA-256 identities throughout promotion; no
+GPU work was run during promotion. The previous PTX production executable
+(`f25d25f93bbbd5e6e1f3f773d8a32c6a67a4b93a1536d933db775b7e4c56b32c`) is archived
+locally at `runs/promotions/ripemd-const-20261123/previous-krackpot_native`
+alongside an ignored `promotion.json` record. Global CMake defaults and the
+explicit 64-register baseline in `build/` remain unchanged.
+
 ## Reproduce
 
 ```sh

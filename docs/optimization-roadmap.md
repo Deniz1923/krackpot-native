@@ -1,13 +1,17 @@
 # Optimization roadmap
 
-The current launcher build uses SM89, a 96-register cap, 64 threads per block,
-an inversion batch half-size of 128, and four batches per thread. It combines
-a separate device hash function, fused reduction, and PTX column multiplication.
-The PTX multiplier won all four confirmation pairs with a 16.30% median gain
-and reached 1.05–1.14 billion keys/s in short synthetic trials. The production
-preset and rebuild instructions are in the [range and tuning guide](krackpot-native-ranges.md).
-The earlier separate-hash and fused-reduction promotions remain documented in
-their dated reports. [PTX results](multiplication-ptx-experiments-2026-11-15.md)
+The current launcher build uses SM89, a 96-register cap (compiling to 86
+registers), 64 threads per block, an inversion batch half-size of 128, and four
+batches per thread. It combines a separate device hash function, fused
+reduction, PTX column multiplication (`KRACKPOT_MUL_PTX=3`), and `constexpr`
+interleaved RIPEMD-160 tables (`KRACKPOT_RIPEMD_SCHEDULE=3`). The RIPEMD-160
+constant-table promotion won all four confirmation pairs with a 9.83% median
+gain over the PTX build and reached 1.06–1.17 billion keys/s in short synthetic
+trials. The production preset and rebuild instructions are in the
+[range and tuning guide](krackpot-native-ranges.md). The earlier separate-hash,
+fused-reduction, and [PTX](multiplication-ptx-experiments-2026-11-15.md)
+promotions remain documented in their dated reports.
+[`constexpr` RIPEMD-160 results](ripemd-const-experiments-2026-11-23.md)
 
 **Latest completed experiment: `constexpr` RIPEMD-160 tables and constant-word
 folding (item 22).** Removing `__device__ __constant__` index/shift tables
@@ -16,8 +20,8 @@ thread (`86` regs, `33,744` SASS instructions). `const-interleaved`
 (`KRACKPOT_RIPEMD_SCHEDULE=3`) passed 16,644 GPU hash vectors, field/square
 oracles, pipeline self-tests, and shuffled cross-build checkpoint continuation,
 winning all four confirmation pairs with **+9.83% median gain** (reaching up to
-1,169.66 Mkeys/s; `const-tables` also qualified at +7.20%). Production has not
-been automatically replaced; awaiting explicit promotion approval. See the
+1,169.66 Mkeys/s; `const-tables` also qualified at +7.20%). Promoted into
+`build-reg96` and `production-sm89` after explicit approval. See the
 [`constexpr` RIPEMD-160 report](ripemd-const-experiments-2026-11-23.md).
 
 Previously completed: split curve generation and hashing (item 18) passed GPU
@@ -47,7 +51,7 @@ to −15.87%); see the [split-kernel report](split-kernel-experiments-2026-11-23
 | 19 | Cooperative arithmetic/inversion | Research warp-cooperative alternatives. Fewer scalar operations do not automatically mean fewer SIMD instructions; synchronization and underused lanes can lose performance. |
 | 20 | Durable private solution-file saving | Checked writes, private permissions, atomic replacement, file/directory fsync and failure reporting. Retain recoverable search progress if output fails. |
 | 21 | Previous-good checkpoint generation | Recover from a corrupt newest file using a validated older generation. Preserve policy/seed identity and make any replay explicit. No silent restart from zero. |
-| 22 | `constexpr` RIPEMD-160 tables and constant-word folding | Completed [`ripemd-const` batch](ripemd-const-experiments-2026-11-23.md): dropped 160 `LDL`, 160 `ULEA`, 80 `ULDC`, 64 stack bytes, and 2 regs. `const-interleaved` (`KRACKPOT_RIPEMD_SCHEDULE=3`) passed 16,644 GPU hash vectors, field/square/pipeline checks, and cross-build checkpoint resume, winning all four confirmation pairs (+9.83% median, up to 1,169.66 Mkeys/s). `const-tables` also qualified (+7.20% median). Pending explicit promotion approval. |
+| 22 | `constexpr` RIPEMD-160 tables and constant-word folding | Completed [`ripemd-const` batch](ripemd-const-experiments-2026-11-23.md): dropped 160 `LDL`, 160 `ULEA`, 80 `ULDC`, 64 stack bytes, and 2 regs. `const-interleaved` (`KRACKPOT_RIPEMD_SCHEDULE=3`) passed 16,644 GPU hash vectors, field/square/pipeline checks, and cross-build checkpoint resume, winning all four confirmation pairs (+9.83% median, up to 1,169.66 Mkeys/s). Promoted into `build-reg96` and `production-sm89`. |
 | 23 | Compile-time SHA-256 constant folding for 33-byte pubkeys | Use `constexpr` `SHA256_K` and fold known padding constants (`W[9..14]=0`, `W[15]=264`, zero `gamma0`/`gamma1` terms in `W[16..29]`, and round-0 constant state) inside the 30% SHA-256 instruction share. Validate against independent SHA-256/HASH160 vectors. |
 | 24 | RIPEMD-160 early-exit target check | In search mode, `out[2]` is determined after left round 76 and right round 75. Reject non-matching keys early on `out[2] != target_pkh[2]` and finish the remaining 7 half-rounds only on a 32-bit match (exact, zero false negatives). Require independent synthetic-hit and partial-match tests. |
 | 25 | PTX symmetric column squaring (`fp_sqr`) | Replace `fp_sqr` calling `fp_mul(a, a, r)` (64 PTX multiply triples) with a PTX column squarer accumulating the 28 off-diagonals, doubling each column once, and adding the 8 diagonals (~36 triples). Re-evaluate now that PTX column carry is proven; validate against `test_square_gpu` and `test_field_gpu`. |
