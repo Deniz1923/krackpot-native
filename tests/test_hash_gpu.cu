@@ -6,7 +6,7 @@
 #include "ripemd160.h"
 
 struct vector_t {uint32_t input[9],sha[8],rm[5];};
-struct result_t {uint32_t sha[8],rm[5];};
+struct result_t {uint32_t sha[8],rm[5],early_ok;};
 static_assert(sizeof(vector_t)==88,"hash vector layout");
 
 __global__ void hash_vectors(const vector_t *input,result_t *output,unsigned count){
@@ -15,6 +15,18 @@ __global__ void hash_vectors(const vector_t *input,result_t *output,unsigned cou
     sha256_pubkey33(input[i].input,output[i].sha);
     for(int j=0;j<8;j++)little[j]=__byte_perm(output[i].sha[j],0,0x0123);
     ripemd160_sha32(little,output[i].rm);
+    uint32_t ok=1u;
+#if KRACKPOT_RIPEMD_SCHEDULE >= 2
+    uint32_t tgt[5];
+    for(int j=0;j<5;j++)tgt[j]=input[i].rm[j];
+    if(!ripemd160_sha32_match(little,tgt))ok=0u;
+    for(int flip=0;flip<5;flip++){
+        tgt[flip]^=1u;
+        if(ripemd160_sha32_match(little,tgt))ok=0u;
+        tgt[flip]^=1u;
+    }
+#endif
+    output[i].early_ok=ok;
 }
 
 int main(int argc,char **argv){
@@ -41,6 +53,7 @@ int main(int argc,char **argv){
             std::fprintf(stderr,"GPU SHA mismatch at %u\n",i);return 1;
         }
         if(std::memcmp(output[i].rm,input[i].rm,20)){std::fprintf(stderr,"GPU HASH160 mismatch at %u\n",i);return 1;}
+        if(!output[i].early_ok){std::fprintf(stderr,"GPU RIPEMD early-match oracle failed at %u\n",i);return 1;}
     }
     std::printf("GPU hash vectors: %u SHA-256/HASH160 match independent hashlib\n",count);return 0;
 }

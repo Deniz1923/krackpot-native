@@ -304,4 +304,16 @@ class SuiteTests(unittest.TestCase):
             self.assertEqual(c['flags']['KRACKPOT_SQUARE_PTX'],str(idx))
             self.assertEqual(c['build_tag'],'square-ptx-'+c['name'])
 
+    def test_hash_opt_batch_uses_promoted_square_baseline_and_isolates_hash_knobs(self):
+        configs=module().candidates('hash-opt');base=configs[0]['flags']
+        self.assertEqual([c['name'] for c in configs],['baseline','sha-const','ripemd-early','pack-prmt','all-three'])
+        self.assertEqual(base['KRACKPOT_SQUARE_PTX'],'3')
+        self.assertEqual(base['KRACKPOT_SHA_SCHEDULE'],'0')
+        self.assertEqual(base['KRACKPOT_RIPEMD_EARLY'],'OFF')
+        self.assertEqual(base['KRACKPOT_PACK_PRMT'],'OFF')
+        self.assertEqual({k for k,v in configs[1]['flags'].items() if v!=base[k]},{'KRACKPOT_SHA_SCHEDULE'})
+        self.assertEqual({k for k,v in configs[2]['flags'].items() if v!=base[k]},{'KRACKPOT_RIPEMD_EARLY'})
+        self.assertEqual({k for k,v in configs[3]['flags'].items() if v!=base[k]},{'KRACKPOT_PACK_PRMT'})
+        self.assertEqual({k for k,v in configs[4]['flags'].items() if v!=base[k]},{'KRACKPOT_SHA_SCHEDULE','KRACKPOT_RIPEMD_EARLY','KRACKPOT_PACK_PRMT'})
+
 if __name__=='__main__':unittest.main()

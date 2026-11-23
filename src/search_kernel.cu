@@ -20,6 +20,14 @@ static __device__ __forceinline__ uint32_t bswap32_dev(uint32_t x) {
 static __device__ __forceinline__ void pubkey_to_sha_input(const uint256_t *x,
                                                            uint32_t prefix,
                                                            uint32_t w[9]) {
+#if defined(__CUDA_ARCH__) && KRACKPOT_PACK_PRMT
+    w[0] = __byte_perm(x->limbs[7], prefix, 0x4321u);
+    #pragma unroll
+    for (int i = 1; i < 8; i++) {
+        w[i] = __byte_perm(x->limbs[7 - i], x->limbs[8 - i], 0x4321u);
+    }
+    w[8] = x->limbs[0] << 24;
+#else
     w[0] = (prefix << 24) | ((x->limbs[7] >> 8) & 0x00ffffffu);
     #pragma unroll
     for (int i = 1; i < 8; i++) {
@@ -28,8 +36,31 @@ static __device__ __forceinline__ void pubkey_to_sha_input(const uint256_t *x,
         w[i] = hi | lo24;
     }
     w[8] = (x->limbs[0] & 0xffu) << 24;
+#endif
 }
 
+#if KRACKPOT_RIPEMD_EARLY
+/* Early-exit HASH160 match against target_pkh (returns 1 on exact 160-bit hit). */
+#if KRACKPOT_HASH_NOINLINE
+static __device__ __noinline__ int hash_match_affine(const uint256_t *x,
+#else
+static __device__ __forceinline__ int hash_match_affine(const uint256_t *x,
+#endif
+                                                        const uint256_t *y,
+                                                        const uint32_t *target_pkh) {
+    uint32_t prefix = (y->limbs[0] & 1u) ? 0x03u : 0x02u;
+    uint32_t w[9];
+    uint32_t sha[8];
+    uint32_t rm_in[8];
+
+    pubkey_to_sha_input(x, prefix, w);
+    sha256_pubkey33(w, sha);
+
+    #pragma unroll
+    for (int i = 0; i < 8; i++) rm_in[i] = bswap32_dev(sha[i]);
+    return ripemd160_sha32_match(rm_in, target_pkh);
+}
+#else
 /* HASH160 of the compressed encoding of an affine point. */
 #if KRACKPOT_HASH_NOINLINE
 static __device__ __noinline__ void hash_affine(const uint256_t *x,
@@ -50,6 +81,7 @@ static __device__ __forceinline__ void hash_affine(const uint256_t *x,
     for (int i = 0; i < 8; i++) rm_in[i] = bswap32_dev(sha[i]);
     ripemd160_sha32(rm_in, pkh);
 }
+#endif
 
 static __device__ __forceinline__ void check_point(uint32_t thread_id,
                                                    uint32_t key_offset,
@@ -58,6 +90,15 @@ static __device__ __forceinline__ void check_point(uint32_t thread_id,
                                                    const uint32_t *target_pkh,
                                                    uint32_t *found_count,
                                                    uint32_t *results) {
+#if KRACKPOT_RIPEMD_EARLY
+    if (hash_match_affine(x, y, target_pkh)) {
+        uint32_t idx = atomicAdd(found_count, 1u);
+        if (idx < MAX_HITS) {
+            results[idx * 2] = thread_id;
+            results[idx * 2 + 1] = key_offset;
+        }
+    }
+#else
     uint32_t pkh[5];
     hash_affine(x, y, pkh);
 
@@ -72,6 +113,7 @@ static __device__ __forceinline__ void check_point(uint32_t thread_id,
             results[idx * 2 + 1] = key_offset;
         }
     }
+#endif
 }
 
 static __global__ void search_kernel(const uint256_t *base_x,

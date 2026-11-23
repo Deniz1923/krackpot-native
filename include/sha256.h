@@ -13,7 +13,7 @@
 #ifndef KRACKPOT_SHA_SCHEDULE
 #define KRACKPOT_SHA_SCHEDULE 0
 #endif
-#if KRACKPOT_SHA_SCHEDULE < 0 || KRACKPOT_SHA_SCHEDULE > 2 || (KRACKPOT_SHA_SCHEDULE && KRACKPOT_SHA_VARIANT)
+#if KRACKPOT_SHA_SCHEDULE < 0 || KRACKPOT_SHA_SCHEDULE > 3 || (KRACKPOT_SHA_SCHEDULE && KRACKPOT_SHA_VARIANT)
 #error Unsupported SHA schedule configuration
 #endif
 
@@ -68,6 +68,107 @@ __device__ __forceinline__ uint32_t sha256_gamma1(uint32_t x) {
 // Exactly 33 message bytes, packed big-endian into nine words.
 // The ninth word contains the final message byte in its high eight bits.
 __device__ void sha256_pubkey33_expanded(const uint32_t w[9], uint32_t out[8]) {
+#if KRACKPOT_SHA_SCHEDULE == 3
+    constexpr uint32_t K[64] = {
+        0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u,
+        0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+        0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u,
+        0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+        0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu,
+        0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+        0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u,
+        0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+        0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u,
+        0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+        0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u,
+        0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+        0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u,
+        0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+        0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u,
+        0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
+    };
+    constexpr uint32_t G0_264 = ((264u >> 7) | (264u << 25)) ^ ((264u >> 18) | (264u << 14)) ^ (264u >> 3);
+    constexpr uint32_t G1_264 = ((264u >> 17) | (264u << 15)) ^ ((264u >> 19) | (264u << 13)) ^ (264u >> 10);
+
+    uint32_t W[64];
+    #pragma unroll
+    for (int i = 0; i < 8; i++) W[i] = w[i];
+    W[8] = (w[8] & 0xFF000000u) | 0x00800000u;
+    #pragma unroll
+    for (int i = 9; i < 15; i++) W[i] = 0u;
+    W[15] = 264u;
+
+    /* Fold known zeros (W[9..14] = 0) and length word (W[15] = 264) in W[16..31]. */
+    W[16] = W[0] + sha256_gamma0(W[1]);
+    W[17] = W[1] + sha256_gamma0(W[2]) + G1_264;
+    #pragma unroll
+    for (int i = 18; i < 22; i++) {
+        W[i] = W[i - 16] + sha256_gamma0(W[i - 15]) + sha256_gamma1(W[i - 2]);
+    }
+    W[22] = W[6] + sha256_gamma0(W[7]) + 264u + sha256_gamma1(W[20]);
+    W[23] = W[7] + sha256_gamma0(W[8]) + W[16] + sha256_gamma1(W[21]);
+    W[24] = W[8] + W[17] + sha256_gamma1(W[22]);
+    #pragma unroll
+    for (int i = 25; i < 30; i++) {
+        W[i] = W[i - 7] + sha256_gamma1(W[i - 2]);
+    }
+    W[30] = G0_264 + W[23] + sha256_gamma1(W[28]);
+    W[31] = 264u + sha256_gamma0(W[16]) + W[24] + sha256_gamma1(W[29]);
+    #pragma unroll
+    for (int i = 32; i < 64; i++) {
+        W[i] = W[i - 16] + sha256_gamma0(W[i - 15]) + W[i - 7] + sha256_gamma1(W[i - 2]);
+    }
+
+    /* Fold round 0 directly against the constant IV. */
+    constexpr uint32_t R0_T1_BASE = 0x5be0cd19u +
+        (((0x510e527fu >> 6) | (0x510e527fu << 26)) ^
+         ((0x510e527fu >> 11) | (0x510e527fu << 21)) ^
+         ((0x510e527fu >> 25) | (0x510e527fu << 7))) +
+        ((0x510e527fu & 0x9b05688cu) ^ (~0x510e527fu & 0x1f83d9abu)) +
+        K[0];
+    constexpr uint32_t R0_T2 =
+        (((0x6a09e667u >> 2) | (0x6a09e667u << 30)) ^
+         ((0x6a09e667u >> 13) | (0x6a09e667u << 19)) ^
+         ((0x6a09e667u >> 22) | (0x6a09e667u << 10))) +
+        ((0x6a09e667u & 0xbb67ae85u) ^ (0x6a09e667u & 0x3c6ef372u) ^ (0xbb67ae85u & 0x3c6ef372u));
+
+    uint32_t t1_0 = R0_T1_BASE + W[0];
+    uint32_t a = t1_0 + R0_T2;
+    uint32_t b = 0x6a09e667u, c = 0xbb67ae85u, d = 0x3c6ef372u;
+    uint32_t e = 0xa54ff53au + t1_0;
+    uint32_t f = 0x510e527fu, g = 0x9b05688cu, h = 0x1f83d9abu;
+
+    #pragma unroll
+    for (int i = 1; i < 64; i++) {
+        uint32_t S1 = sha256_sigma1(e);
+        uint32_t ch = sha256_ch(e, f, g);
+        uint32_t t1;
+        if (i >= 9 && i <= 14) {
+            t1 = h + S1 + ch + K[i];
+        } else if (i == 15) {
+            t1 = h + S1 + ch + (K[15] + 264u);
+        } else {
+            t1 = h + S1 + ch + K[i] + W[i];
+        }
+        uint32_t S0 = sha256_sigma0(a);
+        uint32_t maj = sha256_maj(a, b, c);
+        uint32_t t2 = S0 + maj;
+
+        h = g; g = f; f = e;
+        e = d + t1;
+        d = c; c = b; b = a;
+        a = t1 + t2;
+    }
+
+    out[0] = 0x6a09e667u + a;
+    out[1] = 0xbb67ae85u + b;
+    out[2] = 0x3c6ef372u + c;
+    out[3] = 0xa54ff53au + d;
+    out[4] = 0x510e527fu + e;
+    out[5] = 0x9b05688cu + f;
+    out[6] = 0x1f83d9abu + g;
+    out[7] = 0x5be0cd19u + h;
+#else
     uint32_t W[64];
     
     // Load first 8 words
@@ -149,6 +250,7 @@ __device__ void sha256_pubkey33_expanded(const uint32_t w[9], uint32_t out[8]) {
     out[5] = 0x9b05688c + f;
     out[6] = 0x1f83d9ab + g;
     out[7] = 0x5be0cd19 + h;
+#endif
 }
 
 // Fuse expansion and compression; each schedule word is overwritten only

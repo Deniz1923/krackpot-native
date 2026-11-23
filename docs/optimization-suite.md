@@ -25,6 +25,7 @@ followed by `--plan`, `--prepare`, or `--run --allow-gpu`.
 | `ripemd-const` | [`constexpr` RIPEMD-160 tables and constant-word folding](ripemd-const-experiments-2026-11-23.md) |
 | `field-ptx` | [PTX field add/sub and compact final reduction](field-ptx-experiments-2026-11-23.md) |
 | `square-ptx` | [PTX symmetric column squaring](square-ptx-experiments-2026-11-23.md) |
+| `hash-opt` | [SHA constant folding, RIPEMD early-exit, and PRMT packing](hash-opt-experiments-2026-11-23.md) |
 
 ## Commands
 
