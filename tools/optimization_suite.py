@@ -48,6 +48,21 @@ def source_fingerprint(root):
     return h.hexdigest()
 
 def candidates(batch='original'):
+    if batch=='geometry-ptx':
+        baseline=DEFAULTS|dict(KRACKPOT_HASH_NOINLINE='ON',KRACKPOT_REDUCE_FUSED='ON',
+                               KRACKPOT_MUL_PTX='3',KRACKPOT_SQUARE_PTX='3',
+                               KRACKPOT_RIPEMD_SCHEDULE='3',KRACKPOT_ADD_PTX='ON',
+                               KRACKPOT_REDUCE_COMPACT='ON')
+        variants=[('baseline',{}),
+                  ('reg80',dict(KRACKPOT_MAX_REGISTERS='80')),
+                  ('reg128',dict(KRACKPOT_MAX_REGISTERS='128')),
+                  ('reg0',dict(KRACKPOT_MAX_REGISTERS='0')),
+                  ('half64',dict(KRACKPOT_BATCH_HALF='64')),
+                  ('half256',dict(KRACKPOT_BATCH_HALF='256')),
+                  ('batches2',dict(KRACKPOT_BATCHES_PER_THREAD='2')),
+                  ('batches8',dict(KRACKPOT_BATCHES_PER_THREAD='8')),
+                  ('block128',dict(KRACKPOT_BLOCK_SIZE='128'))]
+        return [dict(name=n,build_tag='geom-ptx-'+n,flags=baseline|f) for n,f in variants]
     if batch=='ripemd-early':
         baseline=DEFAULTS|dict(KRACKPOT_HASH_NOINLINE='ON',KRACKPOT_REDUCE_FUSED='ON',
                                KRACKPOT_MUL_PTX='3',KRACKPOT_SQUARE_PTX='3',
@@ -400,7 +415,7 @@ def main():
     modes=parser.add_mutually_exclusive_group(required=True)
     modes.add_argument('--plan',action='store_true');modes.add_argument('--prepare',action='store_true')
     modes.add_argument('--run',action='store_true');modes.add_argument('--resume',type=Path)
-    parser.add_argument('--batch',choices=('original','arithmetic','geometry','boundaries','mul-ptx','hash-scheduling','point-pairs','reduction','inversion','split-kernels','ripemd-const','field-ptx','square-ptx','hash-opt','ripemd-early'),default='original')
+    parser.add_argument('--batch',choices=('original','arithmetic','geometry','boundaries','mul-ptx','hash-scheduling','point-pairs','reduction','inversion','split-kernels','ripemd-const','field-ptx','square-ptx','hash-opt','ripemd-early','geometry-ptx'),default='original')
     parser.add_argument('--allow-gpu',action='store_true');args=parser.parse_args()
     prepared_path=PREPARED if args.batch=='original' else ROOT/f'runs/{args.batch}-suite/prepared.json'
     if args.plan:

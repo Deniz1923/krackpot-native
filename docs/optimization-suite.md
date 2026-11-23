@@ -27,6 +27,7 @@ followed by `--plan`, `--prepare`, or `--run --allow-gpu`.
 | `square-ptx` | [PTX symmetric column squaring](square-ptx-experiments-2026-11-23.md) |
 | `hash-opt` | [SHA constant folding, RIPEMD early-exit, and PRMT packing](hash-opt-experiments-2026-11-23.md) |
 | `ripemd-early` | [Standalone RIPEMD-160 early-exit re-test](hash-opt-experiments-2026-11-23.md#standalone-ripemd-early-re-test) |
+| `geometry-ptx` | [Geometry and register-cap re-sweep on the 21,040-SASS PTX kernel](geometry-ptx-experiments-2026-11-24.md) |
 
 ## Commands
 

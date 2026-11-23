@@ -18,16 +18,20 @@ fused-reduction, [PTX multiply](multiplication-ptx-experiments-2026-11-15.md),
 promotions remain documented in their dated reports.
 [PTX symmetric squaring results](square-ptx-experiments-2026-11-23.md)
 
-**Latest completed experiment: hash-side batch (`#23` SHA constant folding,
-`#24` RIPEMD-160 `out[2]` early-exit, `#27` `PRMT` pubkey packing).** All five
-builds passed 16,644 GPU hash vectors (including `out[2]` exact, partial-match,
-and early-reject checks), 56,139 field/curve vectors, 20,808 square/inverse
-vectors, and native pipeline self-tests. `sha-const` (+0.79% screen; `nvcc`
-already folds SHA padding constants) and `pack-prmt` (−1.69% screen) did not
-advance. A clean standalone `ripemd-early` re-test at matched clocks (2070–2100
-MHz) lost both ABBA pairs (−1.51% median: −1.21%, −1.81%), closing all three
-hash-side items with production retained unchanged. See the
-[hash-opt report](hash-opt-experiments-2026-11-23.md).
+**Latest completed experiment: PTX geometry & register-cap re-sweep (`#9`,
+`geometry-ptx`).** All 9 builds (`baseline` plus `reg80`, `reg128`, `reg0`,
+`half64`, `half256`, `batches2`, `batches8`, `block128`) passed all four GPU
+correctness suites (`36/36`, peak `78.44°C`). `reg128` cleared screening
+(`+3.00%` raw, `+0.75%` clock-normalized) but failed 4-pair 256 Mi confirmation
+(−0.34% raw median, −1.08% clock-normalized), while `baseline` reached up to
+1,403.84 Mkeys/s. Every other geometry variant lost screening (−0.09% to
+−6.15%), confirming `cap96 / H128 / G4 / block64` remains the local optimum on
+the 21,040-SASS PTX kernel. Production retained unchanged. See the
+[geometry-ptx report](geometry-ptx-experiments-2026-11-24.md).
+
+Previously closed without promotion: hash-side batch (`#23` SHA constant
+folding, `#24` RIPEMD-160 `out[2]` early-exit, `#27` `PRMT` pubkey packing;
+see [hash-opt report](hash-opt-experiments-2026-11-23.md)).
 
 Previously promoted: PTX symmetric column squaring (item 25, +3.03% median,
 see [square-ptx report](square-ptx-experiments-2026-11-23.md)), PTX field
@@ -46,7 +50,7 @@ RIPEMD-160 tables (item 22, +9.83% median, see
 | 6 | Broader independent math tests | CPU checks passed across four arithmetic flag combinations; matching GPU field/curve, square/inverse, hash and pipeline checks passed for all three experiment builds. See [arithmetic batch](arithmetic-experiments.md). |
 | 7 | Full-batch and partial-tail specialization | Remove unnecessary boundary checks from complete batches while retaining exact clipping at range/exclusion boundaries. Require independent no-overrun and checkpoint tests. |
 | 8 | Finer function boundaries | Completed [SHA/RIPEMD/inversion boundary batch](function-boundary-experiments-2026-11-08.md): all passed correctness; separate SHA and RIPEMD lost screening, and inversion failed confirmation (median−1.39%). Production retained. Point-setup boundaries remain untested. |
-| 9 | Retune geometry around the winner | Completed a bounded [fused-reduction geometry batch](geometry-experiments-2026-11-08.md): caps80/112 and batches2/8 passed correctness, but none consistently beat cap96/four batches. Production retained. Other geometry combinations remain untested. |
+| 9 | Retune geometry around the winner | Completed [fused-reduction geometry batch](geometry-experiments-2026-11-08.md) and the full [21,040-SASS PTX geometry re-sweep](geometry-ptx-experiments-2026-11-24.md) (`reg80`/`reg128`/`reg0`, `half64`/`half256`, `batches2`/`batches8`, `block128`): all 9 builds passed GPU correctness (`36/36`), `reg128` failed confirmation (−0.34% raw / −1.08% clock-normalized), and no other variant beat `cap96 / H128 / G4 / block64` (up to 1,403.84 Mkeys/s). Production retained. |
 | 10 | Share paired point-calculation work | Completed [shared coordinate sum and negative-centre candidate](paired-point-experiment-2026-11-15.md). Independent paired oracles and GPU pipeline passed; screening was effectively tied/+1.21% (median+0.60%), below the confirmation gate. Production retained. More substantial paired formulas remain untested. |
 | 11 | Targeted integer intrinsics/PTX | Completed [three multiplication carry-chain candidates](multiplication-ptx-experiments-2026-11-15.md). PTX column accumulation passed expanded GPU oracles, won all four confirmation pairs (median+16.30%) and passed cross-build checkpoint continuation. Promoted into the launcher’s production executable; other instruction targets remain unexplored. |
 | 12 | Modular-reduction scheduling | [Explicit PTX carries and folding during multiplication](arithmetic-experiments.md#reduction-after-ptx-column-multiplication) passed the independent oracles. Median screening gains were −4.01% and +0.53% respectively, so neither advanced to confirmation. |

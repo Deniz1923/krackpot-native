@@ -323,4 +323,19 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(base['KRACKPOT_RIPEMD_EARLY'],'OFF')
         self.assertEqual({k for k,v in configs[1]['flags'].items() if v!=base[k]},{'KRACKPOT_RIPEMD_EARLY'})
 
+    def test_geometry_ptx_batch_isolates_one_geometry_knob_on_promoted_baseline(self):
+        configs=module().candidates('geometry-ptx');base=configs[0]['flags']
+        expected_knobs={'reg80':'KRACKPOT_MAX_REGISTERS','reg128':'KRACKPOT_MAX_REGISTERS',
+                        'reg0':'KRACKPOT_MAX_REGISTERS','half64':'KRACKPOT_BATCH_HALF',
+                        'half256':'KRACKPOT_BATCH_HALF','batches2':'KRACKPOT_BATCHES_PER_THREAD',
+                        'batches8':'KRACKPOT_BATCHES_PER_THREAD','block128':'KRACKPOT_BLOCK_SIZE'}
+        self.assertEqual([c['name'] for c in configs],['baseline']+list(expected_knobs))
+        self.assertEqual(base['KRACKPOT_SQUARE_PTX'],'3')
+        self.assertEqual(base['KRACKPOT_ADD_PTX'],'ON')
+        self.assertEqual(base['KRACKPOT_REDUCE_COMPACT'],'ON')
+        self.assertEqual(base['KRACKPOT_RIPEMD_SCHEDULE'],'3')
+        for c in configs[1:]:
+            self.assertEqual({k for k,v in c['flags'].items() if v!=base[k]},{expected_knobs[c['name']]})
+            self.assertEqual(c['build_tag'],'geom-ptx-'+c['name'])
+
 if __name__=='__main__':unittest.main()
