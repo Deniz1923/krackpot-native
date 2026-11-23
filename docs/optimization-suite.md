@@ -26,6 +26,7 @@ followed by `--plan`, `--prepare`, or `--run --allow-gpu`.
 | `field-ptx` | [PTX field add/sub and compact final reduction](field-ptx-experiments-2026-11-23.md) |
 | `square-ptx` | [PTX symmetric column squaring](square-ptx-experiments-2026-11-23.md) |
 | `hash-opt` | [SHA constant folding, RIPEMD early-exit, and PRMT packing](hash-opt-experiments-2026-11-23.md) |
+| `ripemd-early` | [Standalone RIPEMD-160 early-exit re-test](hash-opt-experiments-2026-11-23.md#standalone-ripemd-early-re-test) |
 
 ## Commands
 

@@ -67,12 +67,25 @@ lower median SM clocks than baseline (`2010` vs `2062.5 MHz`, `1837.5` vs
 `2017.5 MHz`, and `2010` vs `2040 MHz`), and lost pair 3 during a
 `−105 MHz / −9.7 W` boost dip (`1890 MHz / 76.47 W` vs `1995 MHz / 86.17 W`).
 Because it did not satisfy the strict 4/4 gate in this run, production was
-retained unchanged; `ripemd-early` alone remains worth a clean standalone
-re-confirmation run.
+retained unchanged.
+
+## Standalone `ripemd-early` re-test
+
+A clean 2-build standalone run (`--batch ripemd-early`, 12 validated actions,
+peak 74.85°C, `runs/ripemd-early-suite/run-20261123T205345.780288Z/report.json`)
+resolved the earlier boost-dip ambiguity: at matched/higher clocks (`2070` vs
+`2070 MHz`, `2100` vs `2055 MHz`), `ripemd-early` lost both ABBA screening
+pairs (`−1.21%`, `−1.81%`, median **−1.51%**: `1,332.10` vs `1,348.46` and
+`1,312.35` vs `1,336.55 Mkeys/s`). The early-exit branch reconvergence and
+16-byte stack increase (`4,464` vs `4,448 B`) outweighed the 7 skipped RIPEMD
+half-rounds. All three candidates (`#23`, `#24`, `#27`) are closed; production
+remains unchanged.
 
 ## Reproduce
 
 ```sh
 python3 tools/optimization_suite.py --batch hash-opt --prepare
 python3 tools/optimization_suite.py --batch hash-opt --run --allow-gpu
+python3 tools/optimization_suite.py --batch ripemd-early --prepare
+python3 tools/optimization_suite.py --batch ripemd-early --run --allow-gpu
 ```

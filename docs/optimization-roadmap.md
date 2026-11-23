@@ -24,11 +24,9 @@ builds passed 16,644 GPU hash vectors (including `out[2]` exact, partial-match,
 and early-reject checks), 56,139 field/curve vectors, 20,808 square/inverse
 vectors, and native pipeline self-tests. `sha-const` (+0.79% screen; `nvcc`
 already folds SHA padding constants) and `pack-prmt` (−1.69% screen) did not
-advance. `ripemd-early` won screening (+6.59% median) and reached `1,417.37
-Mkeys/s` in confirmation (+3.26% median: +6.80%, +1.92%, +4.59%, −3.77%),
-missing the strict 4/4 gate only on pair 3 during a −105 MHz / −9.7 W boost
-dip. Production was retained unchanged; `ripemd-early` alone merits a clean
-re-confirmation run. See the
+advance. A clean standalone `ripemd-early` re-test at matched clocks (2070–2100
+MHz) lost both ABBA pairs (−1.51% median: −1.21%, −1.81%), closing all three
+hash-side items with production retained unchanged. See the
 [hash-opt report](hash-opt-experiments-2026-11-23.md).
 
 Previously promoted: PTX symmetric column squaring (item 25, +3.03% median,
@@ -63,7 +61,7 @@ RIPEMD-160 tables (item 22, +9.83% median, see
 | 21 | Previous-good checkpoint generation | Recover from a corrupt newest file using a validated older generation. Preserve policy/seed identity and make any replay explicit. No silent restart from zero. |
 | 22 | `constexpr` RIPEMD-160 tables and constant-word folding | Completed [`ripemd-const` batch](ripemd-const-experiments-2026-11-23.md): dropped 160 `LDL`, 160 `ULEA`, 80 `ULDC`, 64 stack bytes, and 2 regs. `const-interleaved` (`KRACKPOT_RIPEMD_SCHEDULE=3`) passed 16,644 GPU hash vectors, field/square/pipeline checks, and cross-build checkpoint resume, winning all four confirmation pairs (+9.83% median, up to 1,169.66 Mkeys/s). Promoted into `build-reg96` and `production-sm89`. |
 | 23 | Compile-time SHA-256 constant folding for 33-byte pubkeys | Completed in [`hash-opt` batch](hash-opt-experiments-2026-11-23.md): `nvcc` already folded the constants in baseline (identical 21,040 SASS); screening was +0.79% median (−2.37%, +3.95%). Production retained. |
-| 24 | RIPEMD-160 early-exit target check | Tested in [`hash-opt` batch](hash-opt-experiments-2026-11-23.md): passed 16,644 GPU exact/partial-match/early-reject checks, won screening (+6.59% median), and reached 1,417.37 Mkeys/s (+3.26% median confirmation: +6.80%, +1.92%, +4.59%, −3.77%), missing 4/4 only during a −105 MHz / −9.7 W boost dip on pair 3. Production retained; standalone re-confirmation remains open. |
+| 24 | RIPEMD-160 early-exit target check | Completed in [`hash-opt` + standalone `ripemd-early` runs](hash-opt-experiments-2026-11-23.md): passed 16,644 GPU exact/partial-match/early-reject checks, missed 4/4 in `hash-opt` (+3.26% median), and lost both ABBA pairs in a clean standalone re-test at matched clocks (−1.51% median: −1.21%, −1.81%). Production retained. |
 | 25 | PTX symmetric column squaring (`fp_sqr`) | Completed [`square-ptx` batch](square-ptx-experiments-2026-11-23.md): `square-inline` (`KRACKPOT_SQUARE_PTX=3`) cut 937 `IMAD`, 528 `IADD3`, 16 stack bytes, and 1,136 SASS instructions (`22,176 -> 21,040`), passed 20,808 square/inverse + 56,139 field/curve GPU vectors and cross-build checkpoint resume, and won all four confirmation pairs (+3.03% median, +1.56% to +7.81%, up to 1,300.11 Mkeys/s). Promoted into `build-reg96` and `production-sm89`. |
 | 26 | PTX carry-chain field add/sub and final reduction folds | Completed [`field-ptx` batch](field-ptx-experiments-2026-11-23.md): `both` (`KRACKPOT_ADD_PTX=ON` + `KRACKPOT_REDUCE_COMPACT=ON`) cut static SASS 34.3% (`33,744 -> 22,176`) and branches 96.8% (`1,203 -> 39`), passed 56,139 GPU field/curve/add/sub/neg vectors and cross-build checkpoint resume, and won all four confirmation pairs (+10.82% median, +7.93% to +13.46%, up to 1,248.37 Mkeys/s). Promoted into `build-reg96` and `production-sm89`. |
 | 27 | `PRMT` (`__byte_perm`) compressed-pubkey packing | Completed in [`hash-opt` batch](hash-opt-experiments-2026-11-23.md): passed correctness, cut 14 `SHF` for 8 `PRMT`, but lost both screening pairs (−1.69% median: −0.79%, −2.60%). Production retained. |

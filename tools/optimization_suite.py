@@ -48,6 +48,13 @@ def source_fingerprint(root):
     return h.hexdigest()
 
 def candidates(batch='original'):
+    if batch=='ripemd-early':
+        baseline=DEFAULTS|dict(KRACKPOT_HASH_NOINLINE='ON',KRACKPOT_REDUCE_FUSED='ON',
+                               KRACKPOT_MUL_PTX='3',KRACKPOT_SQUARE_PTX='3',
+                               KRACKPOT_RIPEMD_SCHEDULE='3',KRACKPOT_ADD_PTX='ON',
+                               KRACKPOT_REDUCE_COMPACT='ON')
+        return [dict(name='baseline',build_tag='ripemd-early-baseline',flags=baseline),
+                dict(name='ripemd-early',build_tag='ripemd-early-cand',flags=baseline|dict(KRACKPOT_RIPEMD_EARLY='ON'))]
     if batch=='hash-opt':
         baseline=DEFAULTS|dict(KRACKPOT_HASH_NOINLINE='ON',KRACKPOT_REDUCE_FUSED='ON',
                                KRACKPOT_MUL_PTX='3',KRACKPOT_SQUARE_PTX='3',
@@ -246,7 +253,7 @@ def prepare(batch='original',prepared_path=None):
     from test_hash_variants import vectors
     from test_square import cases,P
     hash_path=prepared_path.parent/'hash-vectors.bin'
-    count=vectors(hash_path,random_messages=16384 if batch in ('hash-scheduling','ripemd-const','hash-opt') else 1024)
+    count=vectors(hash_path,random_messages=16384 if batch in ('hash-scheduling','ripemd-const','hash-opt','ripemd-early') else 1024)
     arithmetic=prepared_path.parent/'arithmetic-vectors.bin';values=cases()
     with arithmetic.open('wb') as f:
         f.write(struct.pack('<I',len(values)))
@@ -393,7 +400,7 @@ def main():
     modes=parser.add_mutually_exclusive_group(required=True)
     modes.add_argument('--plan',action='store_true');modes.add_argument('--prepare',action='store_true')
     modes.add_argument('--run',action='store_true');modes.add_argument('--resume',type=Path)
-    parser.add_argument('--batch',choices=('original','arithmetic','geometry','boundaries','mul-ptx','hash-scheduling','point-pairs','reduction','inversion','split-kernels','ripemd-const','field-ptx','square-ptx','hash-opt'),default='original')
+    parser.add_argument('--batch',choices=('original','arithmetic','geometry','boundaries','mul-ptx','hash-scheduling','point-pairs','reduction','inversion','split-kernels','ripemd-const','field-ptx','square-ptx','hash-opt','ripemd-early'),default='original')
     parser.add_argument('--allow-gpu',action='store_true');args=parser.parse_args()
     prepared_path=PREPARED if args.batch=='original' else ROOT/f'runs/{args.batch}-suite/prepared.json'
     if args.plan:

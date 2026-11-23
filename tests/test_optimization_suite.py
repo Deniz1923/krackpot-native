@@ -316,4 +316,11 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual({k for k,v in configs[3]['flags'].items() if v!=base[k]},{'KRACKPOT_PACK_PRMT'})
         self.assertEqual({k for k,v in configs[4]['flags'].items() if v!=base[k]},{'KRACKPOT_SHA_SCHEDULE','KRACKPOT_RIPEMD_EARLY','KRACKPOT_PACK_PRMT'})
 
+    def test_ripemd_early_batch_isolates_early_exit_on_promoted_baseline(self):
+        configs=module().candidates('ripemd-early');base=configs[0]['flags']
+        self.assertEqual([c['name'] for c in configs],['baseline','ripemd-early'])
+        self.assertEqual(base['KRACKPOT_SQUARE_PTX'],'3')
+        self.assertEqual(base['KRACKPOT_RIPEMD_EARLY'],'OFF')
+        self.assertEqual({k for k,v in configs[1]['flags'].items() if v!=base[k]},{'KRACKPOT_RIPEMD_EARLY'})
+
 if __name__=='__main__':unittest.main()
