@@ -291,4 +291,17 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual({k for k,v in configs[2]['flags'].items() if v!=base[k]},{'KRACKPOT_REDUCE_COMPACT'})
         self.assertEqual({k for k,v in configs[3]['flags'].items() if v!=base[k]},{'KRACKPOT_ADD_PTX','KRACKPOT_REDUCE_COMPACT'})
 
+    def test_square_ptx_batch_uses_promoted_field_ptx_baseline_and_isolates_square_knob(self):
+        configs=module().candidates('square-ptx');base=configs[0]['flags']
+        self.assertEqual([c['name'] for c in configs],['baseline','square-auto','square-noinline','square-inline'])
+        self.assertEqual(base['KRACKPOT_SQUARE_PTX'],'0')
+        self.assertEqual(base['KRACKPOT_ADD_PTX'],'ON')
+        self.assertEqual(base['KRACKPOT_REDUCE_COMPACT'],'ON')
+        self.assertEqual(base['KRACKPOT_RIPEMD_SCHEDULE'],'3')
+        self.assertEqual(base['KRACKPOT_MUL_PTX'],'3')
+        for idx,c in enumerate(configs[1:],1):
+            self.assertEqual({k for k,v in c['flags'].items() if v!=base[k]},{'KRACKPOT_SQUARE_PTX'})
+            self.assertEqual(c['flags']['KRACKPOT_SQUARE_PTX'],str(idx))
+            self.assertEqual(c['build_tag'],'square-ptx-'+c['name'])
+
 if __name__=='__main__':unittest.main()

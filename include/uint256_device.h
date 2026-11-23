@@ -443,6 +443,72 @@ static __device__ void u256_mul(const uint256_t *a, const uint256_t *b, uint32_t
  * contains at most eight full products, so the accumulator cannot overflow.
  * The separate 512-bit output must not alias the input. */
 static __device__ __forceinline__ void u256_square(const uint256_t *a,uint32_t r[16]) {
+#if defined(__CUDA_ARCH__) && KRACKPOT_SQUARE_PTX
+    /* Pass 1: accumulate the 28 strictly off-diagonal products (i < j) in
+     * columns 1..13 using a 96-bit PTX carry accumulator. */
+    uint32_t lo = 0, mid = 0, hi = 0;
+    #pragma unroll
+    for (int column = 1; column < 14; column++) {
+        #pragma unroll
+        for (int i = 0; i < 8; i++) {
+            int j = column - i;
+            if (j > i && j < 8) {
+                asm("{ .reg .u32 l, m, h;\n\t"
+                    "mad.lo.cc.u32 l, %3, %4, %0;\n\t"
+                    "madc.hi.cc.u32 m, %3, %4, %1;\n\t"
+                    "addc.u32 h, %2, 0;\n\t"
+                    "mov.b32 %0, l; mov.b32 %1, m; mov.b32 %2, h; }"
+                    : "+r"(lo), "+r"(mid), "+r"(hi)
+                    : "r"(a->limbs[i]), "r"(a->limbs[j]));
+            }
+        }
+        r[column] = lo;
+        lo = mid; mid = hi; hi = 0;
+    }
+    r[14] = lo;
+    /* Pass 2: double off-diagonals (max off-diagonal sum < 2^480, so r[15]
+     * before doubling is provably 0) using independent funnel shifts. */
+    r[15] = r[14] >> 31;
+    #pragma unroll
+    for (int k = 14; k >= 2; k--) {
+        r[k] = __funnelshift_l(r[k - 1], r[k], 1);
+    }
+    r[1] <<= 1;
+    /* Pass 3: add the eight 64-bit diagonal squares a[k]^2 in two carry-linked
+     * PTX blocks (staying under the 30-operand inline asm limit). */
+    uint32_t carry;
+    asm("{ .reg .u32 s<8>, c;\n\t"
+        "mad.lo.cc.u32  s0, %9,  %9,  0;\n\t"
+        "madc.hi.cc.u32 s1, %9,  %9,  %1;\n\t"
+        "madc.lo.cc.u32 s2, %10, %10, %2;\n\t"
+        "madc.hi.cc.u32 s3, %10, %10, %3;\n\t"
+        "madc.lo.cc.u32 s4, %11, %11, %4;\n\t"
+        "madc.hi.cc.u32 s5, %11, %11, %5;\n\t"
+        "madc.lo.cc.u32 s6, %12, %12, %6;\n\t"
+        "madc.hi.cc.u32 s7, %12, %12, %7;\n\t"
+        "addc.u32       c,  0,   0;\n\t"
+        "mov.b32 %0, s0; mov.b32 %1, s1; mov.b32 %2, s2; mov.b32 %3, s3;\n\t"
+        "mov.b32 %4, s4; mov.b32 %5, s5; mov.b32 %6, s6; mov.b32 %7, s7;\n\t"
+        "mov.b32 %8, c; }"
+        : "=r"(r[0]), "+r"(r[1]), "+r"(r[2]), "+r"(r[3]),
+          "+r"(r[4]), "+r"(r[5]), "+r"(r[6]), "+r"(r[7]), "=r"(carry)
+        : "r"(a->limbs[0]), "r"(a->limbs[1]), "r"(a->limbs[2]), "r"(a->limbs[3]));
+    asm("{ .reg .u32 s<8>, tmp;\n\t"
+        "add.cc.u32     tmp, %8, 0xFFFFFFFF;\n\t"
+        "madc.lo.cc.u32 s0, %9,  %9,  %0;\n\t"
+        "madc.hi.cc.u32 s1, %9,  %9,  %1;\n\t"
+        "madc.lo.cc.u32 s2, %10, %10, %2;\n\t"
+        "madc.hi.cc.u32 s3, %10, %10, %3;\n\t"
+        "madc.lo.cc.u32 s4, %11, %11, %4;\n\t"
+        "madc.hi.cc.u32 s5, %11, %11, %5;\n\t"
+        "madc.lo.cc.u32 s6, %12, %12, %6;\n\t"
+        "madc.hi.u32    s7, %12, %12, %7;\n\t"
+        "mov.b32 %0, s0; mov.b32 %1, s1; mov.b32 %2, s2; mov.b32 %3, s3;\n\t"
+        "mov.b32 %4, s4; mov.b32 %5, s5; mov.b32 %6, s6; mov.b32 %7, s7; }"
+        : "+r"(r[8]), "+r"(r[9]), "+r"(r[10]), "+r"(r[11]),
+          "+r"(r[12]), "+r"(r[13]), "+r"(r[14]), "+r"(r[15])
+        : "r"(carry), "r"(a->limbs[4]), "r"(a->limbs[5]), "r"(a->limbs[6]), "r"(a->limbs[7]));
+#else
     uint64_t acc_lo=0;
     uint32_t acc_hi=0;
     #pragma unroll
@@ -464,6 +530,7 @@ static __device__ __forceinline__ void u256_square(const uint256_t *a,uint32_t r
         acc_hi=0;
     }
     r[15]=(uint32_t)acc_lo;
+#endif
 }
 
 #if KRACKPOT_REDUCE_SCHEDULE == 2
@@ -726,8 +793,21 @@ static __device__ void fp_mul(const uint256_t *a, const uint256_t *b, uint256_t 
 #endif
 }
 
+#if defined(__CUDACC__) && defined(KRACKPOT_SQUARE_PTX) && KRACKPOT_SQUARE_PTX == 2
+static __device__ __noinline__ void fp_sqr(const uint256_t *a, uint256_t *r) {
+    uint32_t product[16];
+    u256_square(a, product);
+    mod_p(product, r);
+}
+#elif defined(__CUDACC__) && defined(KRACKPOT_SQUARE_PTX) && KRACKPOT_SQUARE_PTX == 1
+static __device__ void fp_sqr(const uint256_t *a, uint256_t *r) {
+    uint32_t product[16];
+    u256_square(a, product);
+    mod_p(product, r);
+}
+#else
 static __device__ __forceinline__ void fp_sqr(const uint256_t *a, uint256_t *r) {
-#if defined(KRACKPOT_SPECIALIZED_SQUARE) && KRACKPOT_SPECIALIZED_SQUARE
+#if (defined(KRACKPOT_SPECIALIZED_SQUARE) && KRACKPOT_SPECIALIZED_SQUARE) || (defined(KRACKPOT_SQUARE_PTX) && KRACKPOT_SQUARE_PTX == 3)
     uint32_t product[16];
     u256_square(a,product);
     mod_p(product,r);
@@ -735,6 +815,7 @@ static __device__ __forceinline__ void fp_sqr(const uint256_t *a, uint256_t *r) 
     fp_mul(a, a, r);
 #endif
 }
+#endif
 
 static __device__ void fp_sqr_n(uint256_t *a, uint32_t n) {
     for (uint32_t i = 0; i < n; i++) {

@@ -24,6 +24,7 @@ followed by `--plan`, `--prepare`, or `--run --allow-gpu`.
 | `split-kernels` | [Split curve generation and hashing kernels](split-kernel-experiments-2026-11-23.md) |
 | `ripemd-const` | [`constexpr` RIPEMD-160 tables and constant-word folding](ripemd-const-experiments-2026-11-23.md) |
 | `field-ptx` | [PTX field add/sub and compact final reduction](field-ptx-experiments-2026-11-23.md) |
+| `square-ptx` | [PTX symmetric column squaring](square-ptx-experiments-2026-11-23.md) |
 
 ## Commands
 
