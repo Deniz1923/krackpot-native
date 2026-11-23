@@ -7,18 +7,20 @@ GPU settings, or automatically promote a candidate. No speedup is assumed.
 The [2026-11-04 results](optimization-results-2026-11-04.md) record the completed
 GPU suite, confirmed winners, direct comparison and checkpoint checks.
 
-Later batches have their own baselines and manifests: the
-[arithmetic experiments](arithmetic-experiments.md) and
-[geometry around fused reduction](geometry-experiments-2026-11-08.md), and
-[function boundaries](function-boundary-experiments-2026-11-08.md).
-The [multiplication PTX batch](multiplication-ptx-experiments-2026-11-15.md) uses
-`--batch mul-ptx` and a larger independent multiplication vector set.
-The [hash-scheduling batch](hash-scheduling-experiments-2026-11-15.md) uses
-`--batch hash-scheduling`, the promoted PTX baseline, and expanded hash vectors.
-The [paired-point batch](paired-point-experiment-2026-11-15.md) uses
-`--batch point-pairs` and independent positive/negative pair vectors.
-Select them using `--batch arithmetic`, `--batch geometry` or `--batch boundaries` with the Python
-suite's `--plan`, `--prepare` and explicitly authorized `--run --allow-gpu` modes.
+Select a batch with `python3 tools/optimization_suite.py --batch NAME`,
+followed by `--plan`, `--prepare`, or `--run --allow-gpu`.
+
+| Batch | Experiment |
+| --- | --- |
+| `original` | [November 4 suite](optimization-results-2026-11-04.md) |
+| `arithmetic` | [Fused reduction and column multiplication](arithmetic-experiments.md) |
+| `geometry` | [Geometry around fused reduction](geometry-experiments-2026-11-08.md) |
+| `boundaries` | [Function boundaries](function-boundary-experiments-2026-11-08.md) |
+| `mul-ptx` | [PTX multiplication and carry chains](multiplication-ptx-experiments-2026-11-15.md) |
+| `hash-scheduling` | [SHA-256 and RIPEMD-160 scheduling](hash-scheduling-experiments-2026-11-15.md) |
+| `point-pairs` | [Shared affine point inputs](paired-point-experiment-2026-11-15.md) |
+| `reduction` | [PTX carries and streaming reduction](arithmetic-experiments.md#reduction-after-ptx-column-multiplication) |
+| `inversion` | [Inversion slot reuse and dispatch alignment](arithmetic-experiments.md#inversion-slot-reuse-and-dispatch-alignment) |
 
 ## Commands
 
@@ -40,20 +42,20 @@ launcher explicitly selects the GPU run mode, which refuses to start without a
 positive external-power reading. It does not wait in the background for AC power
 or automatically start when power is connected.
 
-Preparation writes `runs/optimization-suite/prepared.json`, independent expected
-vector files, and isolated `build-suite-*` directories. It compiles with two CPU
+Preparation writes a manifest and oracle vectors under `runs/optimization-suite/`
+for the original batch or `runs/NAME-suite/` for a named batch, and creates
+isolated `build-suite-*` directories. It compiles with two CPU
 jobs, runs native CPU self-tests for every configuration, runs the full CPU CTest
 suite on the baseline, and records executable hashes, source hash, disassembly
 instruction counts, and resource usage. GPU vector tests are compiled but are
 never registered with CTest. A successful preparation is not GPU validation.
 
-## Experiments
+## Original experiment matrix
 
-All use SM89, H128/G4, and generic squaring. The experimental baseline retains
-the previous production settings: 96 registers, 64 threads per block, and an
-inlined hash function. The current production build uses the measured winning
-separate hash function; keeping the experimental baseline fixed makes the
-reported comparisons reproducible.
+The original baseline uses SM89, a 96-register cap, 64 threads per block,
+an inversion batch half-size of 128, four batches per thread, generic
+squaring, and inlined hashing. Newer batches use baselines that reproduce
+the build relevant to each experiment.
 
 | Candidate | Single change from baseline |
 | --- | --- |
@@ -70,24 +72,20 @@ code. A compiler can produce larger code from a smaller loop. The prior losing
 specialized-square and H64 variants are not repeated. All defaults remain the
 existing algorithms and launch geometry; new options affect isolated builds.
 
-The actual hash headers are compiled for CPU in all six SHA/RIPEMD combinations
-and checked against independent hashlib SHA-256 and RIPEMD-160 results: 7,704
-message checks, including bit patterns, both compressed public-key prefixes,
-and deterministic random inputs. GPU stages later check the same independent
-1,284 messages per candidate, 20,808 integer-derived arithmetic vectors, and
-the solver's known-key/exact-tail self-tests. Both GPU vector targets use the
-candidate's register cap. The native pipeline checks the candidate's actual
-block geometry and inlining choice.
+CPU tests compile the actual headers and compare arithmetic and hashes with
+independent Python integer and hashlib oracles. GPU tests cover SHA-256 and
+HASH160, square and inverse vectors, field and curve vectors, and known-key
+and exact-tail pipeline cases. Oracle sizes vary by batch. Prepared manifests
+record them together with the actual binary and vector hashes.
 
 ## GPU run order and decision rules
 
 1. Verify frozen sources, executable/vector identities, AC power and absence of
-   other CUDA work. Run all three correctness checks for every configuration.
+   other CUDA work. Run all four correctness checks for every configuration.
 2. Screen each candidate with two balanced pairs in ABBA order against baseline.
-   Each speed run lasts two seconds with 64-million-key dispatches.
+   Each speed run lasts two seconds with 67,108,864-key dispatches.
 3. Confirm candidates that win both screening pairs with median gain above 1%.
-   Confirmation uses ABBAABBA, two-second runs, and 256-million-key dispatches
-   (268,435,456 keys, close to normal full-speed search dispatch sizes).
+   Confirmation uses ABBAABBA, two-second runs, and 268,435,456-key dispatches (the current search cap).
    Qualification requires all four pairs positive and median gain above 2%.
 4. If at least two independent knobs qualify, build one combined candidate on
    CPU using the best measured alternative for each knob. It must pass the same

@@ -1,26 +1,32 @@
-# Optimization roadmap after the 2026-11-04 promotion
+# Optimization roadmap
 
-Baseline: the measured separate-device-hash implementation, cap96, H128/G4,
-block64, generic squaring. It won all four baseline confirmation pairs with
-median gain8.76% and all four direct pairs against compiler-selected registers
-with median gain6.10%. See [measurements](optimization-results-2026-11-04.md).
-All proposals below are hypotheses or engineering improvements, not promised
-speedups. The user authorized documenting the entire list and executing item1.
-The next authorized batch completes the CPU oracle work in item6 and prepares
-isolated multiplication/carry and reduction experiments related to items11–12;
-see [arithmetic experiments](arithmetic-experiments.md). GPU checks passed for
-all three builds; fused reduction won with median paired gain8.20%, while
-column multiplication lost. Fused reduction was subsequently promoted into
-the launcher's production executable with checkpoints preserved.
-Other items remain deferred.
+The current launcher build uses SM89, a 96-register cap, 64 threads per block,
+an inversion batch half-size of 128, and four batches per thread. It combines
+a separate device hash function, fused reduction, and PTX column multiplication.
+The PTX multiplier won all four confirmation pairs with a 16.30% median gain
+and reached 1.05–1.14 billion keys/s in short synthetic trials. The production
+preset and rebuild instructions are in the [range and tuning guide](krackpot-native-ranges.md).
+The earlier separate-hash and fused-reduction promotions remain documented in
+their dated reports. [PTX results](multiplication-ptx-experiments-2026-11-15.md)
+
+**Next high-upside experiment: split curve generation and hashing (item 18).**
+Prototype two kernels with a bounded compressed-public-key buffer. Preserve
+each key's exact offset through both stages, including partial dispatches and
+exclusion boundaries. Verify synthetic hits across the buffer and at its ends,
+plus exact-tail behavior and checkpoint continuation. Benchmark end-to-end
+keys/s including the buffer write, read, and both launches. Evaluate per-stage
+block sizes and register pressure against the current one-kernel build.
+Hashing is about 60% of executed warp instructions in the current profile.
+The percentage is an instruction attribution, and no split-kernel speedup
+has been measured.
 
 | # | Proposal | Purpose and decision gate |
 | --- | --- | --- |
 | 1 | Profile the promoted kernel | Complete for the [PTX production build](arithmetic-experiments.md#hardware-counters-for-the-ptx-production-build). Hashing accounts for about 60% of instructions and field arithmetic for 37%. The 64-Mi-key hardware captures point to math-pipeline throttle and dependency wait. DRAM throughput was 27.41% of peak. |
 | 2 | Temperature control for normal searches | Adaptive gaps/dispatch length, AC handling, telemetry-failure stop and graceful checkpointing. Experiment guards do not currently protect normal searches. |
 | 3 | Sustainable throughput measurements | Measure keys searched under a controlled thermal limit, beyond two-second peaks. Do not change hardware clock, fan or power settings. |
-| 4 | Reproducible optimized build preset | Recreate the promoted configuration from a fresh checkout without relying on an ignored CMake cache. Keep an explicit baseline configuration. |
-| 5 | Benchmark confidence and efficiency | More balanced pairs for close outcomes; report clock/power variation and uncertainty. Reuse correctness results only for identical executable/vector identities and a compatible environment. |
+| 4 | Reproducible optimized build preset | The `production-sm89` preset and `--fresh` recreate the promoted settings without inheriting experiment flags. `build.sh` still builds the standard configuration in `build/`. |
+| 5 | Benchmark confidence and efficiency | Reports now show paired gain spread, temperatures, and sampled SM clocks and power. Larger repeat sets and statistical uncertainty for close outcomes remain open. See [report interpretation](optimization-suite.md#gpu-run-order-and-decision-rules). |
 | 6 | Broader independent math tests | CPU checks passed across four arithmetic flag combinations; matching GPU field/curve, square/inverse, hash and pipeline checks passed for all three experiment builds. See [arithmetic batch](arithmetic-experiments.md). |
 | 7 | Full-batch and partial-tail specialization | Remove unnecessary boundary checks from complete batches while retaining exact clipping at range/exclusion boundaries. Require independent no-overrun and checkpoint tests. |
 | 8 | Finer function boundaries | Completed [SHA/RIPEMD/inversion boundary batch](function-boundary-experiments-2026-11-08.md): all passed correctness; separate SHA and RIPEMD lost screening, and inversion failed confirmation (median−1.39%). Production retained. Point-setup boundaries remain untested. |
@@ -33,7 +39,7 @@ Other items remain deferred.
 | 15 | Table placement and alias information | Test constant/read-only tables and justified restricted pointers. Measure address/load instruction and register costs; old profiles do not show DRAM saturation. |
 | 16 | Dispatch size/alignment | [Compared 260,536,320 keys per launch with the current cap](arithmetic-experiments.md#inversion-slot-reuse-and-dispatch-alignment). Four paired synthetic runs yielded +0.02% median with mixed results. Other launch sizes remain untested. |
 | 17 | Reuse point state across dispatches | Bounded ephemeral cache within contiguous work; invalidate it for changed positions, geometry or device state. Ordinary saved key positions must still reconstruct everything after restart. |
-| 18 | Separate curve and hash kernels | Smaller code/register footprints versus added global-memory traffic. Prototype bounded tiles, not enormous per-dispatch buffers. |
+| 18 | Separate curve and hash kernels | Next high-upside experiment. Use bounded buffers and independently tune the two kernels. Measure end-to-end throughput and exact offset coverage. |
 | 19 | Cooperative arithmetic/inversion | Research warp-cooperative alternatives. Fewer scalar operations do not automatically mean fewer SIMD instructions; synchronization and underused lanes can lose performance. |
 | 20 | Durable private solution-file saving | Checked writes, private permissions, atomic replacement, file/directory fsync and failure reporting. Retain recoverable search progress if output fails. |
 | 21 | Previous-good checkpoint generation | Recover from a corrupt newest file using a validated older generation. Preserve policy/seed identity and make any replay explicit. No silent restart from zero. |
@@ -60,7 +66,7 @@ stop and checkpoint symlink aliases. It exercised600 randomized cases,
 linear-span CPU emulator caught and fixed the block128 self-test's hardcoded
 67-key expectation. These are regression infrastructure, not performance gains.
 
-## Item1 execution plan
+## Historical plan for the November 4 profile
 
 1. Restore a verified Nsight CLI locally; keep downloads/binaries outside Git.
 2. Record all promoted build flags and binary identity. Build an isolated
@@ -84,7 +90,7 @@ linear-span CPU emulator caught and fixed the block128 self-test's hardcoded
 Reference methodology: [NVIDIA profiling guide](https://docs.nvidia.com/nsight-compute/ProfilingGuide/)
 and [CUDA best practices](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html).
 
-Item1 outcome: integer computation remains the leading focus. Independent
+The November 4 profile identified integer computation as the leading focus at that stage. Independent
 instruction attribution found about47% field arithmetic and50.5% hashes;
 broader math oracles followed by targeted carry/reduction and hash scheduling
 are better supported than a broad memory rewrite. The fresh report explains

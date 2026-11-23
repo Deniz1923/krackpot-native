@@ -1,0 +1,23 @@
+{
+  "version": 5,
+  "configurePresets": [
+    {
+      "name": "production-sm89",
+      "displayName": "Measured production build for SM 89",
+      "binaryDir": "${sourceDir}/build-reg96",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CUDA_ARCHITECTURES": "89",
+        "CMAKE_CUDA_FLAGS": "",
+        "BUILD_TESTING": "ON",
+        "KRACKPOT_MAX_REGISTERS": "96",
+        "KRACKPOT_BATCH_HALF": "128",
+        "KRACKPOT_BATCHES_PER_THREAD": "4",
+        "KRACKPOT_BLOCK_SIZE": "64",
+        "KRACKPOT_HASH_NOINLINE": "ON",
+        "KRACKPOT_MUL_PTX": "3",
+        "KRACKPOT_REDUCE_FUSED": "ON"
+      }
+    }
+  ]
+}

@@ -1,22 +1,18 @@
 # Kernel profiling
 
-This page preserves the initial setup and earlier inlined-hash measurements.
-For the currently promoted separate-hash kernel, use the
-[2026-11-04 profile and source attribution](promoted-kernel-profile-2026-11-04.md).
-The local profiler now resides under `.local-tools/nsight-compute/`; the old
-temporary path below may no longer exist.
-
-The current production binary is the generic-square, four-batch, 96-register
-build. The first basic counter profile has been collected; no additional
-optimization has been selected from it yet.
+The [PTX production profile](arithmetic-experiments.md#hardware-counters-for-the-ptx-production-build)
+contains the latest hardware and source counters, the verified diagnostic
+binary, and its reproduction command. The
+[November 4 separate-hash profile](promoted-kernel-profile-2026-11-04.md)
+is an earlier comparison point. The next sections retain the original
+inlined-hash profiling measurements for historical context.
 
 Nsight Compute 2026.3.1 was extracted locally from the official Arch package.
 The package SHA-256 was
 `5646a255a2c9680886348fef7a415f6183b9d5fc44f5f3c0dd8f70158b66fbda`;
 its detached signature verified against the configured pacman keyring.
-No system package or driver configuration was changed. The extracted profiler
-is under `/tmp/krackpot-ncu-profile/root/usr/bin/ncu`; this temporary installation
-may disappear after a reboot.
+No system package or driver configuration was changed. The project-local profiler is at
+`.local-tools/nsight-compute/root/usr/bin/ncu`.
 
 The first actual attempt validated one synthetic 64-million-key dispatch, but
 Nsight returned `ERR_NVGPUCTRPERM`: this driver has
@@ -108,12 +104,12 @@ the earlier analysis, not a recommendation to repeat the losing implementations.
 
 ## Running another measurement
 
-From the project directory, stop any running solver and run this in your own
+From the project directory, connect AC power, stop any running solver, and run this in your own
 terminal, where sudo can request your password:
 
 ```bash
 sudo /usr/bin/python3 tools/profile_kernel.py \
-  --ncu /tmp/krackpot-ncu-profile/root/usr/bin/ncu --allow-gpu
+  --ncu .local-tools/nsight-compute/root/usr/bin/ncu --allow-gpu
 ```
 
 The entire controller runs with permission to stop its own profiler and CUDA

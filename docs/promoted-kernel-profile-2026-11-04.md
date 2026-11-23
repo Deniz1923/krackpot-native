@@ -153,9 +153,13 @@ sampled GPU core values. No proposed optimization is claimed to have succeeded.
 
 ## Reproduce and inspect
 
-Build a diagnostic copy using the optimized settings in
-[the tuning guide](krackpot-native-ranges.md), but use `-B build-profile-winner`,
-`-DCMAKE_CUDA_FLAGS=-lineinfo` and `-DBUILD_TESTING=OFF`. Never enable CUDA `-G`.
+This is a historical separate-hash profile. For the current PTX build, see the
+[PTX production profile](arithmetic-experiments.md#hardware-counters-for-the-ptx-production-build).
+To reproduce this older configuration, use the sources at `19c4a9b` with
+SM89, Release, cap96, H128/G4, block64, and `KRACKPOT_HASH_NOINLINE=ON`.
+Leave the other experiments at that revision's defaults. Use
+`-B build-profile-winner`, `-DCMAKE_CUDA_FLAGS=-lineinfo`, and
+`-DBUILD_TESTING=OFF`.
 Verify allocated GPU sections against production before attributing results.
 The verified profiler is locally installed under the ignored `.local-tools/`
 directory; it is not a system-package or driver change.

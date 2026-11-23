@@ -23,13 +23,19 @@ The transfer is deliberately one-way. A full-range cursor certifies the saved pr
 
 The launcher partitions the selected interval into 2^32-key chunks and visits chunk IDs through a saved seeded permutation. At the user's observed 807.5 Mkeys/s, a full chunk takes about 5.3 seconds. Keys inside each chunk remain contiguous so the existing CUDA pipeline can scan them. Exclusions and short final chunks still clip exact dispatch counts. This changes the places searched first; it does not improve the odds per distinct eligible key tested under a uniform-key assumption.
 
+A dispatch is one GPU launch covering the next eligible slice. At the current
+2^28-key cap, an uninterrupted full chunk takes 16 dispatches. The measured
+production geometry uses 64 threads per block and usually assigns up to 1,028
+keys per thread. Dispatch calibration changes launch size while the checkpoint
+preserves the chunk size, permutation, and cursor.
+
 V3 progress retains the sequential processed prefix, an OS-generated 256-bit seed, the chunk size, the permutation index and the offset within the active chunk. All are covered by the checkpoint checksum and policy validation. The seed is saved before the first GPU dispatch, so graceful restarts keep the same order. The eight-round SHA-256 Feistel mapping is bijective; for a non-power-of-two chunk count, out-of-range mapped IDs are skipped. No huge visited bitmap is required, and no newly sampled chunk can collide with an earlier one in this traversal.
 
 Shuffled order skips the saved sequential prefix. Sequential order uses the inverse permutation to recognize completed shuffled chunks and the processed prefix of an active chunk. Both modes therefore share one checkpoint, preserving the earlier full-range import and the subsequent sequential work when shuffled mode first starts. The same mechanism keeps new full-range imports safe. Sparse remaining work uses direct permutation lookups; long scans yield regularly so stop and save requests remain responsive.
 
 The direct binary exposes `--shuffle` and `--sequential` (default). The launcher defaults to shuffled order and accepts `--sequential`. Do not delete the checkpoint, replace its seed or use a different progress path to switch modes. Old binaries reject V3 rather than treating it as new progress. A crash can still repeat work since the last atomic checkpoint; graceful stops commit a successfully completed in-flight dispatch before saving. Independent random sessions on different computers or progress paths can overlap; this history coordinates one checkpoint only. See the [CPU checkpoint audit](checkpoint-audit.md) for tested crash/error cases and the stop/alias fixes.
 
-On 2026-11-02 both builds passed all eight CPU test groups and CPU crypto self-tests passed. An explicitly approved GPU check passed sequential stop/resume (2,881,854,080 to 5,965,854,080 committed keys) and shuffled stop/resume (3,138,854,080 to 6,093,967,296), including a shuffled chunk boundary. These checks used temporary checkpoints; the real launcher state is upgraded on its next shuffled launch. The earlier unexplained display freeze is not diagnosed by these successful tests.
+On 2026-11-02 both builds passed all eight CPU test groups and CPU crypto self-tests passed. An explicitly approved GPU check passed sequential stop/resume (2,881,854,080 to 5,965,854,080 committed keys) and shuffled stop/resume (3,138,854,080 to 6,093,967,296), including a shuffled chunk boundary. These checks used temporary checkpoints; the real launcher state was outside the test. The earlier unexplained display freeze is not diagnosed by these successful tests.
 
 ## Range selection
 
@@ -51,7 +57,7 @@ Copy config/exclusions.example.txt to a local file and add full hex start/end pa
 
 The second command runs the GPU. The exclusion set's canonical SHA-256 digest is stored in policy-bound V2/V3 progress; modifying/removing the policy causes a resume error instead of silently treating skipped work as checked. Reordering equivalent merged intervals is allowed. A different policy needs a new progress file, which can be seeded from a compatible sequential no-exclusion checkpoint. Work recorded only under an older exclusion policy is not automatically merged into a different policy. Prior random searches are not recoverable from the old calibration files.
 
-GPU dispatches now honor the exact requested key count. Tail threads stop before excluded intervals and selected range ends; padding to a workgroup does not imply extra tested keys or advance the cursor over untested keys. CPU properties cover short gaps and merged exclusions. New GPU self-test cases check an odd 67-key dispatch and reject a synthetic hit immediately beyond its end, but those GPU cases have not been run here.
+GPU dispatches now honor the exact requested key count. Tail threads stop before excluded intervals and selected range ends; padding to a workgroup does not imply extra tested keys or advance the cursor over untested keys. CPU properties cover short gaps and merged exclusions. GPU self-tests exercise odd-size dispatches and reject synthetic hits outside the requested range. These checks passed for the promoted PTX build.
 
 ## Public coverage claims
 
@@ -76,12 +82,17 @@ The coordinator reuses CUDA timing events rather than creating/destroying them p
 
 The 64-register build cap remains the default. Compiler analysis for SM89 found roughly 1,528 bytes of spill stores / 1,484 bytes of spill loads at cap64, versus 4/4 at cap96. The uncapped compiler used 245 registers. More registers reduce spilling but may reduce GPU occupancy, so compiler figures do not prove runtime speedups.
 
-The measured production variant is built separately under build-reg96/. To rebuild:
+The measured SM89 production configuration builds into `build-reg96/`.
 
 ```sh
-cmake -S . -B build-reg96 -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=89 -DKRACKPOT_MAX_REGISTERS=96 -DKRACKPOT_BATCH_HALF=128 -DKRACKPOT_BATCHES_PER_THREAD=4 -DKRACKPOT_BLOCK_SIZE=64 -DKRACKPOT_HASH_NOINLINE=ON -DKRACKPOT_SHA_VARIANT=0 -DKRACKPOT_RIPEMD_UNROLL=16 -DKRACKPOT_MUL_COMPACT=OFF -DKRACKPOT_MUL_COLUMN=OFF -DKRACKPOT_MUL_PTX=3 -DKRACKPOT_REDUCE_FUSED=ON -DKRACKPOT_SHA_NOINLINE=OFF -DKRACKPOT_RIPEMD_NOINLINE=OFF -DKRACKPOT_INVERSE_NOINLINE=OFF -DKRACKPOT_SPECIALIZED_SQUARE=OFF -DCMAKE_CUDA_FLAGS= -DBUILD_TESTING=ON
+cmake --fresh --preset production-sm89
 cmake --build build-reg96 -j2
 ```
+
+Use `--fresh` to discard stale CMake cache entries, including experimental
+flags. The preset pins the measured production overrides, and other flags
+start from the project's defaults. A different CUDA compiler may change the
+emitted kernel.
 
 `KRACKPOT_MAX_REGISTERS=0` lets the compiler choose. CMake keeps cap64 as the baseline so that the two build directories remain comparable; the launcher prefers the measured cap96 variant.
 
@@ -136,4 +147,4 @@ This runs only one solver process at a time: two 2-second warmups, then eight 5-
 
 The bounded synthetic benchmark validates a known hit on every 2^22-key dispatch and does not read/advance the search cursor. It may load/rewrite the existing dispatch-size calibration file during normal coordinator cleanup. Duration is checked between completed dispatches, not a hardware watchdog; an unhealthy driver can still stall a call. It reports end-to-end dispatch throughput including host transfers, with a fixed base point to isolate register/setup effects; normal search also computes a new base point for each chunk and can have different throughput.
 
-Both candidates compile; root CPU tests and CPU crypto self-tests pass. The new exact-tail GPU checks have not been run here. All GPU commands above are opt-in.
+Later GPU checks covered exact tails and checkpoint continuation for the promoted PTX build. See the [promotion results](multiplication-ptx-experiments-2026-11-15.md).

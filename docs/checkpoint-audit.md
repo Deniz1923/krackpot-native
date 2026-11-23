@@ -86,4 +86,6 @@ Different checkpoint paths are independent histories. The direct full-range
 solver's sequential cursor is imported into the launcher at startup, one way;
 running those two histories concurrently can overlap. The optimization suite
 uses private temporary checkpoints and does not modify the user's real search
-history. Its real-GPU cross-build continuation remains deferred until AC power.
+history. Later guarded GPU tests passed baseline → PTX candidate → baseline
+shuffled checkpoint continuation in private state. See the
+[PTX multiplication results](multiplication-ptx-experiments-2026-11-15.md).
