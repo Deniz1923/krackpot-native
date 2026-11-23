@@ -101,6 +101,29 @@ Recommendation: promote `KRACKPOT_SQUARE_PTX=3` (`square-inline`) into
 Production binary, root calibration, and both Puzzle 71 checkpoints remained
 unchanged throughout this experiment.
 
+## Production promotion, 2026-11-23
+
+Following the user's request to promote, the `production-sm89` preset in
+`CMakePresets.json` was updated with `KRACKPOT_SQUARE_PTX=3`, `build-reg96` was
+reconfigured and rebuilt from that preset, and the exact frozen GPU-tested
+executable above was atomically installed at `build-reg96/krackpot_native` with
+its SHA-256 verified before and after installation:
+
+```text
+20d14db203bdbf9bd78ed423826b2aba1bff5f138e41b081d60be09222b19343
+```
+
+The installed executable passed `--selftest-cpu`, `./run-krackpot.sh --dry-run`
+and `--plan` selected it under the existing shared Puzzle 71 checkpoint, and
+`build-reg96` passed all 20 CPU CTest groups. Calibration and both real
+checkpoint files retained identical SHA-256 identities throughout promotion; no
+GPU work was run during promotion. The previous `field-ptx` production
+executable (`106921238a5df8e592bb42b32fa211240fb230c0ec8785c0650ddaf38b5efff9`)
+is archived locally at
+`runs/promotions/square-ptx-20261123/previous-krackpot_native` alongside an
+ignored `promotion.json` record. Global CMake defaults and the explicit
+64-register baseline in `build/` remain unchanged.
+
 ## Reproduce
 
 ```sh

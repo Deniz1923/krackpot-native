@@ -1,21 +1,22 @@
 # Optimization roadmap
 
-The current launcher build uses SM89, a 96-register cap (22,176 static SASS
+The current launcher build uses SM89, a 96-register cap (21,040 static SASS
 instructions), 64 threads per block, an inversion batch half-size of 128, and
 four batches per thread. It combines a separate device hash function, fused +
 compact PTX modular reduction (`KRACKPOT_REDUCE_FUSED=ON`,
 `KRACKPOT_REDUCE_COMPACT=ON`), PTX column multiplication (`KRACKPOT_MUL_PTX=3`),
-PTX carry-chain field add/sub (`KRACKPOT_ADD_PTX=ON`), and `constexpr`
-interleaved RIPEMD-160 tables (`KRACKPOT_RIPEMD_SCHEDULE=3`). The PTX field
-add/sub and compact-reduction promotion won all four confirmation pairs with a
-10.82% median gain over the `constexpr`-RIPEMD build and reached 1.15–1.25
-billion keys/s in short synthetic trials. The production preset and rebuild
-instructions are in the [range and tuning guide](krackpot-native-ranges.md).
-The earlier separate-hash, fused-reduction,
-[PTX multiply](multiplication-ptx-experiments-2026-11-15.md), and
-[`constexpr` RIPEMD-160](ripemd-const-experiments-2026-11-23.md) promotions
-remain documented in their dated reports.
-[PTX field add/sub and compact reduction results](field-ptx-experiments-2026-11-23.md)
+PTX symmetric column squaring (`KRACKPOT_SQUARE_PTX=3`), PTX carry-chain field
+add/sub (`KRACKPOT_ADD_PTX=ON`), and `constexpr` interleaved RIPEMD-160 tables
+(`KRACKPOT_RIPEMD_SCHEDULE=3`). The PTX symmetric-squaring promotion won all
+four confirmation pairs with a 3.03% median gain over the `field-ptx` build and
+reached 1.26–1.30 billion keys/s in short synthetic trials. The production
+preset and rebuild instructions are in the
+[range and tuning guide](krackpot-native-ranges.md). The earlier separate-hash,
+fused-reduction, [PTX multiply](multiplication-ptx-experiments-2026-11-15.md),
+[`constexpr` RIPEMD-160](ripemd-const-experiments-2026-11-23.md), and
+[PTX field add/sub + compact reduction](field-ptx-experiments-2026-11-23.md)
+promotions remain documented in their dated reports.
+[PTX symmetric squaring results](square-ptx-experiments-2026-11-23.md)
 
 **Latest completed experiment: PTX symmetric column squaring (item 25).**
 `square-inline` (`KRACKPOT_SQUARE_PTX=3`) replaces `fp_sqr -> fp_mul(a, a, r)`
@@ -25,8 +26,8 @@ bytes, and 1,136 static SASS instructions (`22,176 -> 21,040`). It passed
 20,808 GPU square/inverse vectors, 56,139 field/curve vectors, hash/pipeline
 checks, and shuffled cross-build checkpoint continuation, winning all four
 confirmation pairs with **+3.03% median gain** (`+1.56%` to `+7.81%`, reaching
-`1,300.11 Mkeys/s`). Production has not been automatically replaced; awaiting
-explicit promotion approval. See the
+`1,300.11 Mkeys/s`). Promoted into `build-reg96` and `production-sm89` after
+explicit approval. See the
 [PTX symmetric squaring report](square-ptx-experiments-2026-11-23.md).
 
 Previously completed: PTX field add/sub and compact reduction (item 26,
@@ -63,7 +64,7 @@ split curve/hash kernels (item 18, lost screening −5.00% to −15.87%; see
 | 22 | `constexpr` RIPEMD-160 tables and constant-word folding | Completed [`ripemd-const` batch](ripemd-const-experiments-2026-11-23.md): dropped 160 `LDL`, 160 `ULEA`, 80 `ULDC`, 64 stack bytes, and 2 regs. `const-interleaved` (`KRACKPOT_RIPEMD_SCHEDULE=3`) passed 16,644 GPU hash vectors, field/square/pipeline checks, and cross-build checkpoint resume, winning all four confirmation pairs (+9.83% median, up to 1,169.66 Mkeys/s). Promoted into `build-reg96` and `production-sm89`. |
 | 23 | Compile-time SHA-256 constant folding for 33-byte pubkeys | Use `constexpr` `SHA256_K` and fold known padding constants (`W[9..14]=0`, `W[15]=264`, zero `gamma0`/`gamma1` terms in `W[16..29]`, and round-0 constant state) inside the 30% SHA-256 instruction share. Validate against independent SHA-256/HASH160 vectors. |
 | 24 | RIPEMD-160 early-exit target check | In search mode, `out[2]` is determined after left round 76 and right round 75. Reject non-matching keys early on `out[2] != target_pkh[2]` and finish the remaining 7 half-rounds only on a 32-bit match (exact, zero false negatives). Require independent synthetic-hit and partial-match tests. |
-| 25 | PTX symmetric column squaring (`fp_sqr`) | Completed [`square-ptx` batch](square-ptx-experiments-2026-11-23.md): `square-inline` (`KRACKPOT_SQUARE_PTX=3`) cut 937 `IMAD`, 528 `IADD3`, 16 stack bytes, and 1,136 SASS instructions (`22,176 -> 21,040`), passed 20,808 square/inverse + 56,139 field/curve GPU vectors and cross-build checkpoint resume, and won all four confirmation pairs (+3.03% median, +1.56% to +7.81%, up to 1,300.11 Mkeys/s). Pending explicit promotion approval. |
+| 25 | PTX symmetric column squaring (`fp_sqr`) | Completed [`square-ptx` batch](square-ptx-experiments-2026-11-23.md): `square-inline` (`KRACKPOT_SQUARE_PTX=3`) cut 937 `IMAD`, 528 `IADD3`, 16 stack bytes, and 1,136 SASS instructions (`22,176 -> 21,040`), passed 20,808 square/inverse + 56,139 field/curve GPU vectors and cross-build checkpoint resume, and won all four confirmation pairs (+3.03% median, +1.56% to +7.81%, up to 1,300.11 Mkeys/s). Promoted into `build-reg96` and `production-sm89`. |
 | 26 | PTX carry-chain field add/sub and final reduction folds | Completed [`field-ptx` batch](field-ptx-experiments-2026-11-23.md): `both` (`KRACKPOT_ADD_PTX=ON` + `KRACKPOT_REDUCE_COMPACT=ON`) cut static SASS 34.3% (`33,744 -> 22,176`) and branches 96.8% (`1,203 -> 39`), passed 56,139 GPU field/curve/add/sub/neg vectors and cross-build checkpoint resume, and won all four confirmation pairs (+10.82% median, +7.93% to +13.46%, up to 1,248.37 Mkeys/s). Promoted into `build-reg96` and `production-sm89`. |
 | 27 | `PRMT` (`__byte_perm`) compressed-pubkey packing | Replace shift/mask/OR packing in `pubkey_to_sha_input` with single-instruction `__byte_perm` word assembly; verify byte order against independent HASH160 vectors and measure end-to-end impact. |
 

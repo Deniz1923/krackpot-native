@@ -16,6 +16,7 @@
         "KRACKPOT_BLOCK_SIZE": "64",
         "KRACKPOT_HASH_NOINLINE": "ON",
         "KRACKPOT_MUL_PTX": "3",
+        "KRACKPOT_SQUARE_PTX": "3",
         "KRACKPOT_ADD_PTX": "ON",
         "KRACKPOT_REDUCE_FUSED": "ON",
         "KRACKPOT_REDUCE_COMPACT": "ON",
