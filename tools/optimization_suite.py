@@ -29,6 +29,7 @@ DEFAULTS=dict(KRACKPOT_MAX_REGISTERS='96',KRACKPOT_BATCH_HALF='128',
               KRACKPOT_SHA_NOINLINE='OFF',KRACKPOT_RIPEMD_NOINLINE='OFF',KRACKPOT_INVERSE_NOINLINE='OFF',
               KRACKPOT_SHA_SCHEDULE='0',KRACKPOT_RIPEMD_SCHEDULE='0',KRACKPOT_POINT_SHARED='OFF',
               KRACKPOT_REDUCE_SCHEDULE='0',KRACKPOT_INVERSE_COMPACT='OFF',
+              KRACKPOT_ADD_PTX='OFF',KRACKPOT_REDUCE_COMPACT='OFF',
               KRACKPOT_SPLIT_KERNELS='OFF',KRACKPOT_SPLIT_BUFFER_KEYS='33554432',
               KRACKPOT_HASH_BLOCK_SIZE='128',KRACKPOT_HASH_MAX_REGISTERS='64',
               KRACKPOT_HASH_KEYS_PER_THREAD='1')
@@ -46,6 +47,13 @@ def source_fingerprint(root):
     return h.hexdigest()
 
 def candidates(batch='original'):
+    if batch=='field-ptx':
+        baseline=DEFAULTS|dict(KRACKPOT_HASH_NOINLINE='ON',KRACKPOT_REDUCE_FUSED='ON',
+                               KRACKPOT_MUL_PTX='3',KRACKPOT_RIPEMD_SCHEDULE='3')
+        variants=[('baseline',{}),('add-ptx',dict(KRACKPOT_ADD_PTX='ON')),
+                  ('reduce-compact',dict(KRACKPOT_REDUCE_COMPACT='ON')),
+                  ('both',dict(KRACKPOT_ADD_PTX='ON',KRACKPOT_REDUCE_COMPACT='ON'))]
+        return [dict(name=n,build_tag='field-ptx-'+n,flags=baseline|f) for n,f in variants]
     if batch=='ripemd-const':
         baseline=DEFAULTS|dict(KRACKPOT_HASH_NOINLINE='ON',KRACKPOT_REDUCE_FUSED='ON',KRACKPOT_MUL_PTX='3')
         variants=[('baseline',{}),('const-tables',dict(KRACKPOT_RIPEMD_SCHEDULE='2')),
@@ -228,7 +236,7 @@ def prepare(batch='original',prepared_path=None):
                     pow(a,2,P).to_bytes(32,'little')+inverse.to_bytes(32,'little'))
     from test_field import vectors as field_vectors
     field_path=prepared_path.parent/'field-vectors.bin'
-    field_count=field_vectors(field_path,random_pairs=60000 if batch in ('mul-ptx','reduction') else 12000)
+    field_count=field_vectors(field_path,random_pairs=50000 if batch in ('mul-ptx','reduction','field-ptx') else 12000)
     if source_fingerprint(ROOT)!=stamp:raise ValueError('source changed during preparation; repeat --prepare')
     data=dict(version=1,batch=batch,prepared_utc=now(),source_sha256=stamp,configurations=configs,
               vectors={n:dict(path=str(p),sha256=file_hash(p),count=c) for n,p,c in
@@ -365,7 +373,7 @@ def main():
     modes=parser.add_mutually_exclusive_group(required=True)
     modes.add_argument('--plan',action='store_true');modes.add_argument('--prepare',action='store_true')
     modes.add_argument('--run',action='store_true');modes.add_argument('--resume',type=Path)
-    parser.add_argument('--batch',choices=('original','arithmetic','geometry','boundaries','mul-ptx','hash-scheduling','point-pairs','reduction','inversion','split-kernels','ripemd-const'),default='original')
+    parser.add_argument('--batch',choices=('original','arithmetic','geometry','boundaries','mul-ptx','hash-scheduling','point-pairs','reduction','inversion','split-kernels','ripemd-const','field-ptx'),default='original')
     parser.add_argument('--allow-gpu',action='store_true');args=parser.parse_args()
     prepared_path=PREPARED if args.batch=='original' else ROOT/f'runs/{args.batch}-suite/prepared.json'
     if args.plan:

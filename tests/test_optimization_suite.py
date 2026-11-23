@@ -279,4 +279,16 @@ class SuiteTests(unittest.TestCase):
             self.assertEqual(c['flags']['KRACKPOT_RIPEMD_SCHEDULE'],str(idx))
             self.assertEqual(c['build_tag'],'ripemd-const-'+c['name'])
 
+    def test_field_ptx_batch_uses_promoted_ripemd_baseline_and_isolates_knobs(self):
+        configs=module().candidates('field-ptx');base=configs[0]['flags']
+        self.assertEqual([c['name'] for c in configs],['baseline','add-ptx','reduce-compact','both'])
+        self.assertEqual(base['KRACKPOT_RIPEMD_SCHEDULE'],'3')
+        self.assertEqual(base['KRACKPOT_MUL_PTX'],'3')
+        self.assertEqual(base['KRACKPOT_REDUCE_FUSED'],'ON')
+        self.assertEqual(base['KRACKPOT_ADD_PTX'],'OFF')
+        self.assertEqual(base['KRACKPOT_REDUCE_COMPACT'],'OFF')
+        self.assertEqual({k for k,v in configs[1]['flags'].items() if v!=base[k]},{'KRACKPOT_ADD_PTX'})
+        self.assertEqual({k for k,v in configs[2]['flags'].items() if v!=base[k]},{'KRACKPOT_REDUCE_COMPACT'})
+        self.assertEqual({k for k,v in configs[3]['flags'].items() if v!=base[k]},{'KRACKPOT_ADD_PTX','KRACKPOT_REDUCE_COMPACT'})
+
 if __name__=='__main__':unittest.main()

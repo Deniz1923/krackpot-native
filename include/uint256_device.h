@@ -42,6 +42,30 @@ static __device__ __forceinline__ uint32_t u256_geq(const uint256_t *a, const ui
 
 static __device__ __forceinline__ void u256_add_raw(const uint256_t *a, const uint256_t *b,
                                              uint256_t *r, uint32_t *carry) {
+#if defined(__CUDA_ARCH__) && KRACKPOT_ADD_PTX
+    uint32_t c;
+    asm("{ .reg .u32 t<8>, cy;\n\t"
+        "add.cc.u32  t0, %9,  %17;\n\t"
+        "addc.cc.u32 t1, %10, %18;\n\t"
+        "addc.cc.u32 t2, %11, %19;\n\t"
+        "addc.cc.u32 t3, %12, %20;\n\t"
+        "addc.cc.u32 t4, %13, %21;\n\t"
+        "addc.cc.u32 t5, %14, %22;\n\t"
+        "addc.cc.u32 t6, %15, %23;\n\t"
+        "addc.cc.u32 t7, %16, %24;\n\t"
+        "addc.u32    cy, 0,   0;\n\t"
+        "mov.b32 %0, t0; mov.b32 %1, t1; mov.b32 %2, t2; mov.b32 %3, t3;\n\t"
+        "mov.b32 %4, t4; mov.b32 %5, t5; mov.b32 %6, t6; mov.b32 %7, t7;\n\t"
+        "mov.b32 %8, cy; }"
+        : "=r"(r->limbs[0]), "=r"(r->limbs[1]), "=r"(r->limbs[2]), "=r"(r->limbs[3]),
+          "=r"(r->limbs[4]), "=r"(r->limbs[5]), "=r"(r->limbs[6]), "=r"(r->limbs[7]),
+          "=r"(c)
+        : "r"(a->limbs[0]), "r"(a->limbs[1]), "r"(a->limbs[2]), "r"(a->limbs[3]),
+          "r"(a->limbs[4]), "r"(a->limbs[5]), "r"(a->limbs[6]), "r"(a->limbs[7]),
+          "r"(b->limbs[0]), "r"(b->limbs[1]), "r"(b->limbs[2]), "r"(b->limbs[3]),
+          "r"(b->limbs[4]), "r"(b->limbs[5]), "r"(b->limbs[6]), "r"(b->limbs[7]));
+    *carry = c;
+#else
     uint64_t c = 0;
     #pragma unroll
     for (int i = 0; i < 8; i++) {
@@ -50,10 +74,35 @@ static __device__ __forceinline__ void u256_add_raw(const uint256_t *a, const ui
         c = s >> 32;
     }
     *carry = (uint32_t)c;
+#endif
 }
 
 static __device__ __forceinline__ void u256_sub_raw(const uint256_t *a, const uint256_t *b,
                                              uint256_t *r, uint32_t *borrow) {
+#if defined(__CUDA_ARCH__) && KRACKPOT_ADD_PTX
+    uint32_t bw;
+    asm("{ .reg .u32 t<8>, b;\n\t"
+        "sub.cc.u32  t0, %9,  %17;\n\t"
+        "subc.cc.u32 t1, %10, %18;\n\t"
+        "subc.cc.u32 t2, %11, %19;\n\t"
+        "subc.cc.u32 t3, %12, %20;\n\t"
+        "subc.cc.u32 t4, %13, %21;\n\t"
+        "subc.cc.u32 t5, %14, %22;\n\t"
+        "subc.cc.u32 t6, %15, %23;\n\t"
+        "subc.cc.u32 t7, %16, %24;\n\t"
+        "subc.u32    b,  0,   0;\n\t"
+        "mov.b32 %0, t0; mov.b32 %1, t1; mov.b32 %2, t2; mov.b32 %3, t3;\n\t"
+        "mov.b32 %4, t4; mov.b32 %5, t5; mov.b32 %6, t6; mov.b32 %7, t7;\n\t"
+        "mov.b32 %8, b; }"
+        : "=r"(r->limbs[0]), "=r"(r->limbs[1]), "=r"(r->limbs[2]), "=r"(r->limbs[3]),
+          "=r"(r->limbs[4]), "=r"(r->limbs[5]), "=r"(r->limbs[6]), "=r"(r->limbs[7]),
+          "=r"(bw)
+        : "r"(a->limbs[0]), "r"(a->limbs[1]), "r"(a->limbs[2]), "r"(a->limbs[3]),
+          "r"(a->limbs[4]), "r"(a->limbs[5]), "r"(a->limbs[6]), "r"(a->limbs[7]),
+          "r"(b->limbs[0]), "r"(b->limbs[1]), "r"(b->limbs[2]), "r"(b->limbs[3]),
+          "r"(b->limbs[4]), "r"(b->limbs[5]), "r"(b->limbs[6]), "r"(b->limbs[7]));
+    *borrow = bw & 1u;
+#else
     uint64_t b_w = 0;
     #pragma unroll
     for (int i = 0; i < 8; i++) {
@@ -62,9 +111,50 @@ static __device__ __forceinline__ void u256_sub_raw(const uint256_t *a, const ui
         b_w = (s >> 63) & 1;
     }
     *borrow = (uint32_t)b_w;
+#endif
 }
 
 static __device__ __forceinline__ void fp_add(const uint256_t *a, const uint256_t *b, uint256_t *r) {
+#if defined(__CUDA_ARCH__) && KRACKPOT_ADD_PTX
+    /* Canonical a, b < p = 2^256 - c (c = 2^32 + 977).
+     * a + b >= p iff (a + b) overflows 2^256 OR (a + b) + c overflows 2^256. */
+    asm("{ .reg .u32 s<8>, u<8>, cab, cred, use_u;\n\t"
+        ".reg .pred p;\n\t"
+        "add.cc.u32  s0, %8,  %16;\n\t"
+        "addc.cc.u32 s1, %9,  %17;\n\t"
+        "addc.cc.u32 s2, %10, %18;\n\t"
+        "addc.cc.u32 s3, %11, %19;\n\t"
+        "addc.cc.u32 s4, %12, %20;\n\t"
+        "addc.cc.u32 s5, %13, %21;\n\t"
+        "addc.cc.u32 s6, %14, %22;\n\t"
+        "addc.cc.u32 s7, %15, %23;\n\t"
+        "addc.u32    cab, 0,  0;\n\t"
+        "add.cc.u32  u0, s0,  977;\n\t"
+        "addc.cc.u32 u1, s1,  1;\n\t"
+        "addc.cc.u32 u2, s2,  0;\n\t"
+        "addc.cc.u32 u3, s3,  0;\n\t"
+        "addc.cc.u32 u4, s4,  0;\n\t"
+        "addc.cc.u32 u5, s5,  0;\n\t"
+        "addc.cc.u32 u6, s6,  0;\n\t"
+        "addc.cc.u32 u7, s7,  0;\n\t"
+        "addc.u32    cred, 0, 0;\n\t"
+        "or.b32      use_u, cab, cred;\n\t"
+        "setp.ne.u32 p, use_u, 0;\n\t"
+        "selp.u32    %0, u0, s0, p;\n\t"
+        "selp.u32    %1, u1, s1, p;\n\t"
+        "selp.u32    %2, u2, s2, p;\n\t"
+        "selp.u32    %3, u3, s3, p;\n\t"
+        "selp.u32    %4, u4, s4, p;\n\t"
+        "selp.u32    %5, u5, s5, p;\n\t"
+        "selp.u32    %6, u6, s6, p;\n\t"
+        "selp.u32    %7, u7, s7, p; }"
+        : "=r"(r->limbs[0]), "=r"(r->limbs[1]), "=r"(r->limbs[2]), "=r"(r->limbs[3]),
+          "=r"(r->limbs[4]), "=r"(r->limbs[5]), "=r"(r->limbs[6]), "=r"(r->limbs[7])
+        : "r"(a->limbs[0]), "r"(a->limbs[1]), "r"(a->limbs[2]), "r"(a->limbs[3]),
+          "r"(a->limbs[4]), "r"(a->limbs[5]), "r"(a->limbs[6]), "r"(a->limbs[7]),
+          "r"(b->limbs[0]), "r"(b->limbs[1]), "r"(b->limbs[2]), "r"(b->limbs[3]),
+          "r"(b->limbs[4]), "r"(b->limbs[5]), "r"(b->limbs[6]), "r"(b->limbs[7]));
+#else
     uint256_t p = p256_value();
     uint256_t s;
     uint32_t carry;
@@ -75,9 +165,42 @@ static __device__ __forceinline__ void fp_add(const uint256_t *a, const uint256_
     } else {
         *r = s;
     }
+#endif
 }
 
 static __device__ __forceinline__ void fp_sub(const uint256_t *a, const uint256_t *b, uint256_t *r) {
+#if defined(__CUDA_ARCH__) && KRACKPOT_ADD_PTX
+    /* Canonical a, b < p: if a < b (bw = 0xffffffff), add p mod 2^256 by
+     * subtracting c = 2^32 + 977; otherwise subtract 0. */
+    asm("{ .reg .u32 s<8>, bw, c0, c1;\n\t"
+        "sub.cc.u32  s0, %8,  %16;\n\t"
+        "subc.cc.u32 s1, %9,  %17;\n\t"
+        "subc.cc.u32 s2, %10, %18;\n\t"
+        "subc.cc.u32 s3, %11, %19;\n\t"
+        "subc.cc.u32 s4, %12, %20;\n\t"
+        "subc.cc.u32 s5, %13, %21;\n\t"
+        "subc.cc.u32 s6, %14, %22;\n\t"
+        "subc.cc.u32 s7, %15, %23;\n\t"
+        "subc.u32    bw, 0,   0;\n\t"
+        "and.b32     c0, bw,  977;\n\t"
+        "and.b32     c1, bw,  1;\n\t"
+        "sub.cc.u32  s0, s0,  c0;\n\t"
+        "subc.cc.u32 s1, s1,  c1;\n\t"
+        "subc.cc.u32 s2, s2,  0;\n\t"
+        "subc.cc.u32 s3, s3,  0;\n\t"
+        "subc.cc.u32 s4, s4,  0;\n\t"
+        "subc.cc.u32 s5, s5,  0;\n\t"
+        "subc.cc.u32 s6, s6,  0;\n\t"
+        "subc.u32    s7, s7,  0;\n\t"
+        "mov.b32 %0, s0; mov.b32 %1, s1; mov.b32 %2, s2; mov.b32 %3, s3;\n\t"
+        "mov.b32 %4, s4; mov.b32 %5, s5; mov.b32 %6, s6; mov.b32 %7, s7; }"
+        : "=r"(r->limbs[0]), "=r"(r->limbs[1]), "=r"(r->limbs[2]), "=r"(r->limbs[3]),
+          "=r"(r->limbs[4]), "=r"(r->limbs[5]), "=r"(r->limbs[6]), "=r"(r->limbs[7])
+        : "r"(a->limbs[0]), "r"(a->limbs[1]), "r"(a->limbs[2]), "r"(a->limbs[3]),
+          "r"(a->limbs[4]), "r"(a->limbs[5]), "r"(a->limbs[6]), "r"(a->limbs[7]),
+          "r"(b->limbs[0]), "r"(b->limbs[1]), "r"(b->limbs[2]), "r"(b->limbs[3]),
+          "r"(b->limbs[4]), "r"(b->limbs[5]), "r"(b->limbs[6]), "r"(b->limbs[7]));
+#else
     uint256_t p = p256_value();
     uint256_t s;
     uint32_t borrow;
@@ -88,9 +211,38 @@ static __device__ __forceinline__ void fp_sub(const uint256_t *a, const uint256_
     } else {
         *r = s;
     }
+#endif
 }
 
 static __device__ __forceinline__ void fp_neg(const uint256_t *a, uint256_t *r) {
+#if defined(__CUDA_ARCH__) && KRACKPOT_ADD_PTX
+    uint32_t nz = a->limbs[0] | a->limbs[1] | a->limbs[2] | a->limbs[3] |
+                  a->limbs[4] | a->limbs[5] | a->limbs[6] | a->limbs[7];
+    asm("{ .reg .u32 s<8>;\n\t"
+        ".reg .pred p;\n\t"
+        "sub.cc.u32  s0, 0xFFFFFC2F, %8;\n\t"
+        "subc.cc.u32 s1, 0xFFFFFFFE, %9;\n\t"
+        "subc.cc.u32 s2, 0xFFFFFFFF, %10;\n\t"
+        "subc.cc.u32 s3, 0xFFFFFFFF, %11;\n\t"
+        "subc.cc.u32 s4, 0xFFFFFFFF, %12;\n\t"
+        "subc.cc.u32 s5, 0xFFFFFFFF, %13;\n\t"
+        "subc.cc.u32 s6, 0xFFFFFFFF, %14;\n\t"
+        "subc.u32    s7, 0xFFFFFFFF, %15;\n\t"
+        "setp.ne.u32 p, %16, 0;\n\t"
+        "selp.u32    %0, s0, 0, p;\n\t"
+        "selp.u32    %1, s1, 0, p;\n\t"
+        "selp.u32    %2, s2, 0, p;\n\t"
+        "selp.u32    %3, s3, 0, p;\n\t"
+        "selp.u32    %4, s4, 0, p;\n\t"
+        "selp.u32    %5, s5, 0, p;\n\t"
+        "selp.u32    %6, s6, 0, p;\n\t"
+        "selp.u32    %7, s7, 0, p; }"
+        : "=r"(r->limbs[0]), "=r"(r->limbs[1]), "=r"(r->limbs[2]), "=r"(r->limbs[3]),
+          "=r"(r->limbs[4]), "=r"(r->limbs[5]), "=r"(r->limbs[6]), "=r"(r->limbs[7])
+        : "r"(a->limbs[0]), "r"(a->limbs[1]), "r"(a->limbs[2]), "r"(a->limbs[3]),
+          "r"(a->limbs[4]), "r"(a->limbs[5]), "r"(a->limbs[6]), "r"(a->limbs[7]),
+          "r"(nz));
+#else
     if (u256_is_zero(a)) {
         *r = *a;
         return;
@@ -98,6 +250,7 @@ static __device__ __forceinline__ void fp_neg(const uint256_t *a, uint256_t *r) 
     uint256_t p = p256_value();
     uint32_t borrow;
     u256_sub_raw(&p, a, r, &borrow);
+#endif
 }
 
 static __device__ __forceinline__ uint64_t mul32(uint32_t a, uint32_t b) {
@@ -374,6 +527,66 @@ static __device__ void mod_p(const uint32_t a[16], uint256_t *out) {
     uint64_t e = (uint64_t)a[15] + carry;
 #if KRACKPOT_REDUCE_SCHEDULE == 2
     reduce_finish(rr,e,out);
+#elif KRACKPOT_REDUCE_COMPACT
+    /* e <= B + 977, so e * (B + 977) <= B^2 + 1954*B + 977^2 < 2*B^2.
+     * Fold 2 adds (f0, f1, f2) into rr giving (s, c2) with c2 in {0, 1}.
+     * When c2 == 1, s < B^2 + 1955*B << p, so s + c cannot overflow B^8 or
+     * reach p. Thus adding c once and selecting on (c2 | c3) is canonical for
+     * every 512-bit input without a fourth fold or branchy u256_geq. */
+    uint32_t e0 = (uint32_t)e;
+    uint32_t e1 = (uint32_t)(e >> 32);
+    uint64_t p0 = (uint64_t)e0 * 977u;
+    uint32_t f0 = (uint32_t)p0;
+    uint64_t m1 = (p0 >> 32) + e0 + (uint64_t)e1 * 977u;
+    uint32_t f1 = (uint32_t)m1;
+    uint32_t f2 = (uint32_t)(m1 >> 32) + e1;
+#if defined(__CUDA_ARCH__)
+    asm("{ .reg .u32 s<8>, u<8>, c2, c3, use_u;\n\t"
+        ".reg .pred p;\n\t"
+        "add.cc.u32  s0, %8,  %16;\n\t"
+        "addc.cc.u32 s1, %9,  %17;\n\t"
+        "addc.cc.u32 s2, %10, %18;\n\t"
+        "addc.cc.u32 s3, %11, 0;\n\t"
+        "addc.cc.u32 s4, %12, 0;\n\t"
+        "addc.cc.u32 s5, %13, 0;\n\t"
+        "addc.cc.u32 s6, %14, 0;\n\t"
+        "addc.cc.u32 s7, %15, 0;\n\t"
+        "addc.u32    c2, 0,   0;\n\t"
+        "add.cc.u32  u0, s0,  977;\n\t"
+        "addc.cc.u32 u1, s1,  1;\n\t"
+        "addc.cc.u32 u2, s2,  0;\n\t"
+        "addc.cc.u32 u3, s3,  0;\n\t"
+        "addc.cc.u32 u4, s4,  0;\n\t"
+        "addc.cc.u32 u5, s5,  0;\n\t"
+        "addc.cc.u32 u6, s6,  0;\n\t"
+        "addc.cc.u32 u7, s7,  0;\n\t"
+        "addc.u32    c3, 0,   0;\n\t"
+        "or.b32      use_u, c2, c3;\n\t"
+        "setp.ne.u32 p, use_u, 0;\n\t"
+        "selp.u32    %0, u0, s0, p;\n\t"
+        "selp.u32    %1, u1, s1, p;\n\t"
+        "selp.u32    %2, u2, s2, p;\n\t"
+        "selp.u32    %3, u3, s3, p;\n\t"
+        "selp.u32    %4, u4, s4, p;\n\t"
+        "selp.u32    %5, u5, s5, p;\n\t"
+        "selp.u32    %6, u6, s6, p;\n\t"
+        "selp.u32    %7, u7, s7, p; }"
+        : "=r"(out->limbs[0]), "=r"(out->limbs[1]), "=r"(out->limbs[2]), "=r"(out->limbs[3]),
+          "=r"(out->limbs[4]), "=r"(out->limbs[5]), "=r"(out->limbs[6]), "=r"(out->limbs[7])
+        : "r"(rr.limbs[0]), "r"(rr.limbs[1]), "r"(rr.limbs[2]), "r"(rr.limbs[3]),
+          "r"(rr.limbs[4]), "r"(rr.limbs[5]), "r"(rr.limbs[6]), "r"(rr.limbs[7]),
+          "r"(f0), "r"(f1), "r"(f2));
+#else
+    uint256_t s, u;
+    uint64_t c2 = (uint64_t)rr.limbs[0] + f0; s.limbs[0] = (uint32_t)c2; c2 >>= 32;
+    c2 += (uint64_t)rr.limbs[1] + f1; s.limbs[1] = (uint32_t)c2; c2 >>= 32;
+    c2 += (uint64_t)rr.limbs[2] + f2; s.limbs[2] = (uint32_t)c2; c2 >>= 32;
+    for (int i = 3; i < 8; i++) { c2 += rr.limbs[i]; s.limbs[i] = (uint32_t)c2; c2 >>= 32; }
+    uint64_t c3 = (uint64_t)s.limbs[0] + 977u; u.limbs[0] = (uint32_t)c3; c3 >>= 32;
+    c3 += (uint64_t)s.limbs[1] + 1u; u.limbs[1] = (uint32_t)c3; c3 >>= 32;
+    for (int i = 2; i < 8; i++) { c3 += s.limbs[i]; u.limbs[i] = (uint32_t)c3; c3 >>= 32; }
+    *out = (c2 | c3) ? u : s;
+#endif
 #else
     /* e*977 fits 42 bits. e*B is added in the following limb. */
     carry = e*977u;

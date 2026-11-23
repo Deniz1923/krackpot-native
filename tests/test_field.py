@@ -69,6 +69,18 @@ def records(random_pairs=12000):
             expected=words(plus[0])+words(plus[1])+[0]+words(minus[0])+words(minus[1])+[0]
             inp=words(a[0])+words(a[1])+words(b[0])+words(b[1])+[0]*8
             yield [2]+inp+expected*2+[0]*36
+    # Direct canonical fp_add / fp_sub / fp_neg / fp_dbl / fp_tri + alias checks (kind 3).
+    c_edges=[0,1,2,976,977,978,2**32-1,2**32,2**32+976,2**32+977,2**32+978,P-2**32-978,P-2**32-977,P-2,P-1]
+    c_pairs=[(a,b) for a in c_edges for b in c_edges]
+    for v in (1,2,977,2**32,2**32+977,2**128,(P-1)//2):
+        for delta in (-1,0,1):
+            b=(P-v+delta)%P
+            c_pairs.append((v%P,b))
+    c_pairs.extend((rng.randrange(P),rng.randrange(P)) for _ in range(min(4000,random_pairs)))
+    for a,b in c_pairs:
+        expected=(words((a+b)%P)*3+words((2*a)%P)+words((a-b)%P)*3+words(0)+
+                  words((-a)%P)*2+words((2*a)%P)+words((3*a)%P))
+        yield [3]+words(a)+words(b)+[0]*24+expected+[0]*(104-len(expected))
 
 def vectors(path,random_pairs=12000):
     rows=list(records(random_pairs=random_pairs))
@@ -88,12 +100,13 @@ def main():
 #include "field_vectors.h"
 extern "C" void evaluate(const field_vector *v,uint32_t *r){evaluate_field(v,r);}
 ''')
-        for name,mul,reduce,shared,schedule in [('baseline',0,0,0,0),('column',1,0,0,0),('fused',0,1,0,0),('combined',1,1,0,0),('shared-pair',0,1,1,0),('stream-fold',0,1,0,2),('compact-inverse',0,1,0,0)]:
+        for name,mul,reduce,shared,schedule,compact in [('baseline',0,0,0,0,0),('column',1,0,0,0,0),('fused',0,1,0,0,0),('combined',1,1,0,0,0),('shared-pair',0,1,1,0,0),('stream-fold',0,1,0,2,0),('compact-inverse',0,1,0,0,0),('reduce-compact',0,1,0,0,1)]:
             binary=folder/(name+'.so')
             subprocess.run(['c++','-O2','-std=c++17','-shared','-fPIC','-I'+str(ROOT/'include'),
                             '-I'+str(ROOT/'tests'),f'-DKRACKPOT_MUL_COLUMN={mul}',
                             f'-DKRACKPOT_REDUCE_FUSED={reduce}',f'-DKRACKPOT_POINT_SHARED={shared}',
                             f'-DKRACKPOT_REDUCE_SCHEDULE={schedule}',
+                            f'-DKRACKPOT_REDUCE_COMPACT={compact}',
                             f'-DKRACKPOT_INVERSE_COMPACT={int(name == "compact-inverse")}',
                             str(source),'-o',str(binary)],check=True)
             lib=ctypes.CDLL(str(binary));lib.evaluate.argtypes=[ctypes.POINTER(ctypes.c_uint32)]*2

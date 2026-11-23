@@ -56,7 +56,7 @@ static __device__ void evaluate_field(const field_vector *v,uint32_t out[104]) {
                 out[101]=0;
             }
         }
-    }else{
+    }else if(v->kind==2){
         uint256_t qx,qy,dx,inv,sum,neg_py;
         for(int j=0;j<8;j++){qx.limbs[j]=v->input[16+j];qy.limbs[j]=v->input[24+j];}
         fp_sub(&qx,&a,&dx);fp_inv(&dx,&inv);
@@ -86,6 +86,20 @@ static __device__ void evaluate_field(const field_vector *v,uint32_t out[104]) {
             #endif
             for(int j=0;j<8;j++){out[34+17*sign+j]=x.limbs[j];out[42+17*sign+j]=y.limbs[j];}
         }
+    }else{
+        uint256_t t;
+        fp_add(&a,&b,&r);for(int j=0;j<8;j++)out[j]=r.limbs[j];
+        t=a;fp_add(&t,&b,&t);for(int j=0;j<8;j++)out[8+j]=t.limbs[j];
+        t=b;fp_add(&a,&t,&t);for(int j=0;j<8;j++)out[16+j]=t.limbs[j];
+        t=a;fp_add(&t,&t,&t);for(int j=0;j<8;j++)out[24+j]=t.limbs[j];
+        fp_sub(&a,&b,&r);for(int j=0;j<8;j++)out[32+j]=r.limbs[j];
+        t=a;fp_sub(&t,&b,&t);for(int j=0;j<8;j++)out[40+j]=t.limbs[j];
+        t=b;fp_sub(&a,&t,&t);for(int j=0;j<8;j++)out[48+j]=t.limbs[j];
+        t=a;fp_sub(&t,&t,&t);for(int j=0;j<8;j++)out[56+j]=t.limbs[j];
+        fp_neg(&a,&r);for(int j=0;j<8;j++)out[64+j]=r.limbs[j];
+        t=a;fp_neg(&t,&t);for(int j=0;j<8;j++)out[72+j]=t.limbs[j];
+        fp_dbl(&a,&r);for(int j=0;j<8;j++)out[80+j]=r.limbs[j];
+        fp_tri(&a,&r);for(int j=0;j<8;j++)out[88+j]=r.limbs[j];
     }
 }
 #endif
