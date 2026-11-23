@@ -52,7 +52,7 @@ extern "C" void direct_rolling(const uint32_t *input,uint32_t *sha) {
 ''')
         count=0;pointer=ctypes.POINTER(ctypes.c_uint32)
         configs=[(v,u,0,0) for v in (0,1,2) for u in (16,4)]
-        configs += [(0,16,s,r) for s,r in ((1,0),(2,0),(0,1),(1,1),(2,1))]
+        configs += [(0,16,s,r) for s,r in ((1,0),(2,0),(0,1),(1,1),(2,1),(0,2),(0,3),(0,4))]
         for variant,unroll,sha_schedule,rm_schedule in configs:
             libpath=folder/f'hash-{variant}-{unroll}-{sha_schedule}-{rm_schedule}.so'
             subprocess.run(['c++','-O2','-shared','-fPIC','-I'+str(ROOT/'include'),

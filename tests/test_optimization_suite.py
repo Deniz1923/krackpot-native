@@ -267,4 +267,16 @@ class SuiteTests(unittest.TestCase):
             self.assertEqual(c['flags']['KRACKPOT_REDUCE_FUSED'],'ON')
             self.assertTrue(c['build_tag'].startswith('split-'))
 
+    def test_ripemd_const_batch_keeps_promoted_baseline_and_isolates_ripemd_schedule(self):
+        configs=module().candidates('ripemd-const');base=configs[0]['flags']
+        self.assertEqual([c['name'] for c in configs],['baseline','const-tables','const-interleaved','const-split-lanes'])
+        self.assertEqual(base['KRACKPOT_RIPEMD_SCHEDULE'],'0')
+        self.assertEqual(base['KRACKPOT_MUL_PTX'],'3')
+        self.assertEqual(base['KRACKPOT_REDUCE_FUSED'],'ON')
+        self.assertEqual(base['KRACKPOT_HASH_NOINLINE'],'ON')
+        for idx,c in enumerate(configs[1:],2):
+            self.assertEqual({k for k,v in c['flags'].items() if v!=base[k]},{'KRACKPOT_RIPEMD_SCHEDULE'})
+            self.assertEqual(c['flags']['KRACKPOT_RIPEMD_SCHEDULE'],str(idx))
+            self.assertEqual(c['build_tag'],'ripemd-const-'+c['name'])
+
 if __name__=='__main__':unittest.main()

@@ -22,6 +22,7 @@ followed by `--plan`, `--prepare`, or `--run --allow-gpu`.
 | `reduction` | [PTX carries and streaming reduction](arithmetic-experiments.md#reduction-after-ptx-column-multiplication) |
 | `inversion` | [Inversion slot reuse and dispatch alignment](arithmetic-experiments.md#inversion-slot-reuse-and-dispatch-alignment) |
 | `split-kernels` | [Split curve generation and hashing kernels](split-kernel-experiments-2026-11-23.md) |
+| `ripemd-const` | [`constexpr` RIPEMD-160 tables and constant-word folding](ripemd-const-experiments-2026-11-23.md) |
 
 ## Commands
 

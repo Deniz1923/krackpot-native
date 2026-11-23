@@ -46,6 +46,12 @@ def source_fingerprint(root):
     return h.hexdigest()
 
 def candidates(batch='original'):
+    if batch=='ripemd-const':
+        baseline=DEFAULTS|dict(KRACKPOT_HASH_NOINLINE='ON',KRACKPOT_REDUCE_FUSED='ON',KRACKPOT_MUL_PTX='3')
+        variants=[('baseline',{}),('const-tables',dict(KRACKPOT_RIPEMD_SCHEDULE='2')),
+                  ('const-interleaved',dict(KRACKPOT_RIPEMD_SCHEDULE='3')),
+                  ('const-split-lanes',dict(KRACKPOT_RIPEMD_SCHEDULE='4'))]
+        return [dict(name=n,build_tag='ripemd-const-'+n,flags=baseline|f) for n,f in variants]
     if batch=='split-kernels':
         baseline=DEFAULTS|dict(KRACKPOT_HASH_NOINLINE='ON',KRACKPOT_REDUCE_FUSED='ON',KRACKPOT_MUL_PTX='3')
         split=baseline|dict(KRACKPOT_SPLIT_KERNELS='ON')
@@ -212,7 +218,7 @@ def prepare(batch='original',prepared_path=None):
     from test_hash_variants import vectors
     from test_square import cases,P
     hash_path=prepared_path.parent/'hash-vectors.bin'
-    count=vectors(hash_path,random_messages=16384 if batch=='hash-scheduling' else 1024)
+    count=vectors(hash_path,random_messages=16384 if batch in ('hash-scheduling','ripemd-const') else 1024)
     arithmetic=prepared_path.parent/'arithmetic-vectors.bin';values=cases()
     with arithmetic.open('wb') as f:
         f.write(struct.pack('<I',len(values)))
@@ -359,7 +365,7 @@ def main():
     modes=parser.add_mutually_exclusive_group(required=True)
     modes.add_argument('--plan',action='store_true');modes.add_argument('--prepare',action='store_true')
     modes.add_argument('--run',action='store_true');modes.add_argument('--resume',type=Path)
-    parser.add_argument('--batch',choices=('original','arithmetic','geometry','boundaries','mul-ptx','hash-scheduling','point-pairs','reduction','inversion','split-kernels'),default='original')
+    parser.add_argument('--batch',choices=('original','arithmetic','geometry','boundaries','mul-ptx','hash-scheduling','point-pairs','reduction','inversion','split-kernels','ripemd-const'),default='original')
     parser.add_argument('--allow-gpu',action='store_true');args=parser.parse_args()
     prepared_path=PREPARED if args.batch=='original' else ROOT/f'runs/{args.batch}-suite/prepared.json'
     if args.plan:

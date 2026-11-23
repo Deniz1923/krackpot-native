@@ -9,17 +9,20 @@ preset and rebuild instructions are in the [range and tuning guide](krackpot-nat
 The earlier separate-hash and fused-reduction promotions remain documented in
 their dated reports. [PTX results](multiplication-ptx-experiments-2026-11-15.md)
 
-**Latest completed experiment: split curve generation and hashing (item 18).**
-All six split-kernel configurations (varying curve/hash register caps, hash
-block sizes, rolling SHA, and hash keys-per-thread with a bounded 32.125 B/key
-coalesced buffer) passed expanded GPU correctness and cross-build shuffled
-checkpoint continuation, but lost both ABBA screening pairs against the
-promoted single-kernel build (median −5.00% to −15.87%). Production was
-retained. See the [split-kernel experiment report](split-kernel-experiments-2026-11-23.md).
-Inspection of the isolated hash kernel's SASS also identified 160 `LDL`
-local-memory loads per hash in `ripemd160_sha32` caused by `__constant__`
-index tables (`RM_R_L`/`RM_R_R`) preventing register promotion of `X[16]`—a
-concrete next candidate for the single-kernel build.
+**Latest completed experiment: `constexpr` RIPEMD-160 tables and constant-word
+folding (item 22).** Removing `__device__ __constant__` index/shift tables
+dropped 160 `LDL`, 160 `ULEA`, 80 `ULDC`, 64 stack bytes, and 2 registers per
+thread (`86` regs, `33,744` SASS instructions). `const-interleaved`
+(`KRACKPOT_RIPEMD_SCHEDULE=3`) passed 16,644 GPU hash vectors, field/square
+oracles, pipeline self-tests, and shuffled cross-build checkpoint continuation,
+winning all four confirmation pairs with **+9.83% median gain** (reaching up to
+1,169.66 Mkeys/s; `const-tables` also qualified at +7.20%). Production has not
+been automatically replaced; awaiting explicit promotion approval. See the
+[`constexpr` RIPEMD-160 report](ripemd-const-experiments-2026-11-23.md).
+
+Previously completed: split curve generation and hashing (item 18) passed GPU
+correctness and checkpoint continuation but lost ABBA screening (median −5.00%
+to −15.87%); see the [split-kernel report](split-kernel-experiments-2026-11-23.md).
 
 | # | Proposal | Purpose and decision gate |
 | --- | --- | --- |
@@ -44,7 +47,7 @@ concrete next candidate for the single-kernel build.
 | 19 | Cooperative arithmetic/inversion | Research warp-cooperative alternatives. Fewer scalar operations do not automatically mean fewer SIMD instructions; synchronization and underused lanes can lose performance. |
 | 20 | Durable private solution-file saving | Checked writes, private permissions, atomic replacement, file/directory fsync and failure reporting. Retain recoverable search progress if output fails. |
 | 21 | Previous-good checkpoint generation | Recover from a corrupt newest file using a validated older generation. Preserve policy/seed identity and make any replay explicit. No silent restart from zero. |
-| 22 | `constexpr` RIPEMD-160 tables and constant-word folding | Replace `__device__ __constant__` `RM_R_L`/`RM_R_R`/`RM_S_L`/`RM_S_R` with `constexpr` tables so `nvcc` keeps `X[0..7]` in registers, drops the 160 `LDL` + 160 `ULEA` + 80 `ULDC` per hash (~9% of dynamic warp instructions in the PTX profile), folds the 60 zero-word additions (`X[9..13]`, `X[15]`), folds `X[8]=0x80` and `X[14]=256` into round constants, and uses immediate rotate counts. Validate against independent RIPEMD-160/HASH160 vectors and watch register pressure. |
+| 22 | `constexpr` RIPEMD-160 tables and constant-word folding | Completed [`ripemd-const` batch](ripemd-const-experiments-2026-11-23.md): dropped 160 `LDL`, 160 `ULEA`, 80 `ULDC`, 64 stack bytes, and 2 regs. `const-interleaved` (`KRACKPOT_RIPEMD_SCHEDULE=3`) passed 16,644 GPU hash vectors, field/square/pipeline checks, and cross-build checkpoint resume, winning all four confirmation pairs (+9.83% median, up to 1,169.66 Mkeys/s). `const-tables` also qualified (+7.20% median). Pending explicit promotion approval. |
 | 23 | Compile-time SHA-256 constant folding for 33-byte pubkeys | Use `constexpr` `SHA256_K` and fold known padding constants (`W[9..14]=0`, `W[15]=264`, zero `gamma0`/`gamma1` terms in `W[16..29]`, and round-0 constant state) inside the 30% SHA-256 instruction share. Validate against independent SHA-256/HASH160 vectors. |
 | 24 | RIPEMD-160 early-exit target check | In search mode, `out[2]` is determined after left round 76 and right round 75. Reject non-matching keys early on `out[2] != target_pkh[2]` and finish the remaining 7 half-rounds only on a 32-bit match (exact, zero false negatives). Require independent synthetic-hit and partial-match tests. |
 | 25 | PTX symmetric column squaring (`fp_sqr`) | Replace `fp_sqr` calling `fp_mul(a, a, r)` (64 PTX multiply triples) with a PTX column squarer accumulating the 28 off-diagonals, doubling each column once, and adding the 8 diagonals (~36 triples). Re-evaluate now that PTX column carry is proven; validate against `test_square_gpu` and `test_field_gpu`. |
