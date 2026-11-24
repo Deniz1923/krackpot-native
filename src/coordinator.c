@@ -297,15 +297,20 @@ static offset_entry_t *ensure_offset_table(coordinator_t *coord, uint32_t stride
         coord->table_count--;
     }
 
-    uint256_t *hx = (uint256_t *)malloc(OFFSET_TABLE_BITS * sizeof(uint256_t));
-    uint256_t *hy = (uint256_t *)malloc(OFFSET_TABLE_BITS * sizeof(uint256_t));
+    uint256_t *hx = (uint256_t *)malloc(OFFSET_TABLE_ENTRIES * sizeof(uint256_t));
+    uint256_t *hy = (uint256_t *)malloc(OFFSET_TABLE_ENTRIES * sizeof(uint256_t));
     if (!hx || !hy) {
         free(hx);
         free(hy);
         return NULL;
     }
 
+#if KRACKPOT_WINDOWED_INIT
+    if (build_windowed_offset_table_cpu(hx, hy, stride, OFFSET_TABLE_BITS,
+                                        OFFSET_WINDOW_BITS) != 0) {
+#else
     if (build_offset_table_cpu(hx, hy, stride, OFFSET_TABLE_BITS) != 0) {
+#endif
         fprintf(stderr, "Failed to build offset table for stride %u\n", stride);
         free(hx);
         free(hy);
@@ -318,17 +323,17 @@ static offset_entry_t *ensure_offset_table(coordinator_t *coord, uint32_t stride
     e->d_y = NULL;
 
     cudaError_t err = cudaMalloc((void **)&e->d_x,
-                                 OFFSET_TABLE_BITS * sizeof(uint256_t));
+                                 OFFSET_TABLE_ENTRIES * sizeof(uint256_t));
     if (err == cudaSuccess) {
         err = cudaMalloc((void **)&e->d_y,
-                         OFFSET_TABLE_BITS * sizeof(uint256_t));
+                         OFFSET_TABLE_ENTRIES * sizeof(uint256_t));
     }
     if (err == cudaSuccess) {
-        err = cudaMemcpy(e->d_x, hx, OFFSET_TABLE_BITS * sizeof(uint256_t),
+        err = cudaMemcpy(e->d_x, hx, OFFSET_TABLE_ENTRIES * sizeof(uint256_t),
                          cudaMemcpyHostToDevice);
     }
     if (err == cudaSuccess) {
-        err = cudaMemcpy(e->d_y, hy, OFFSET_TABLE_BITS * sizeof(uint256_t),
+        err = cudaMemcpy(e->d_y, hy, OFFSET_TABLE_ENTRIES * sizeof(uint256_t),
                          cudaMemcpyHostToDevice);
     }
     free(hx);
@@ -990,6 +995,12 @@ int coordinator_selftest(int device_id) {
     const uint32_t tail_thread=tail_keys/2; /* one block, two keys/thread */
     fails += gpu_test_case(coord,&chunk,&base_x,&base_y,tail_keys,tail_thread,0,1);
     fails += gpu_test_case(coord,&chunk,&base_x,&base_y,tail_keys,tail_thread,1,0);
+
+    /* Mixed full-batch + partial-tail on the final thread (validates fast/tail transition). */
+    const uint32_t mixed_keys = 2u * desired_514 - (BATCH_HALF + 1u);
+    const uint32_t mixed_last_off = KEYS_PER_THREAD - (BATCH_HALF + 2u);
+    fails += gpu_test_case(coord, &chunk, &base_x, &base_y, mixed_keys, 2u * WORKGROUP_SIZE - 1u, mixed_last_off, 1);
+    fails += gpu_test_case(coord, &chunk, &base_x, &base_y, mixed_keys, 2u * WORKGROUP_SIZE - 1u, mixed_last_off + 1u, 0);
 
     /* Single-key dispatch: exact exclusion boundary, no overrun into thread 1. */
     fails += gpu_test_case(coord, &chunk, &base_x, &base_y, 1, 0, 0, 1);

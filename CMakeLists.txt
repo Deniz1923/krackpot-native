@@ -48,8 +48,18 @@ set(KRACKPOT_SHA_SCHEDULE "0" CACHE STRING "Expanded SHA scheduling: 0 baseline,
 set(KRACKPOT_RIPEMD_SCHEDULE "0" CACHE STRING "RIPEMD scheduling: 0 baseline, 1 prepare both lanes, 2 constexpr tables, 3 constexpr interleaved, 4 constexpr sequential lanes")
 option(KRACKPOT_RIPEMD_EARLY "Experimental RIPEMD-160 out[2] early-exit target match" OFF)
 option(KRACKPOT_PACK_PRMT "Experimental __byte_perm compressed pubkey packing" OFF)
+set(KRACKPOT_TABLE_PLACEMENT "0" CACHE STRING "Experimental table placement: 0 baseline, 1 restrict+hoist+ldg, 2 __constant__ tables")
+option(KRACKPOT_FULL_BATCH_FAST "Experimental full-batch fast path with partial-tail fallback" OFF)
+option(KRACKPOT_HASH_REG_ABI "Experimental register-ABI __noinline__ hash match" OFF)
+option(KRACKPOT_WINDOWED_INIT "Experimental 4-bit windowed thread-point initialization" OFF)
 if(NOT KRACKPOT_SHA_SCHEDULE MATCHES "^[0123]$" OR NOT KRACKPOT_RIPEMD_SCHEDULE MATCHES "^[01234]$")
     message(FATAL_ERROR "Unsupported hash scheduling option")
+endif()
+if(NOT KRACKPOT_TABLE_PLACEMENT MATCHES "^[012]$")
+    message(FATAL_ERROR "KRACKPOT_TABLE_PLACEMENT must be 0..2")
+endif()
+if(KRACKPOT_HASH_REG_ABI AND (NOT KRACKPOT_HASH_NOINLINE OR KRACKPOT_RIPEMD_EARLY))
+    message(FATAL_ERROR "KRACKPOT_HASH_REG_ABI requires KRACKPOT_HASH_NOINLINE=ON and KRACKPOT_RIPEMD_EARLY=OFF")
 endif()
 if(KRACKPOT_SHA_SCHEDULE GREATER 0 AND NOT KRACKPOT_SHA_VARIANT STREQUAL "0")
     message(FATAL_ERROR "SHA scheduling experiments require expanded SHA_VARIANT=0")
@@ -127,6 +137,10 @@ set(EXPERIMENT_DEFINITIONS
     KRACKPOT_RIPEMD_SCHEDULE=${KRACKPOT_RIPEMD_SCHEDULE}
     KRACKPOT_RIPEMD_EARLY=$<BOOL:${KRACKPOT_RIPEMD_EARLY}>
     KRACKPOT_PACK_PRMT=$<BOOL:${KRACKPOT_PACK_PRMT}>
+    KRACKPOT_TABLE_PLACEMENT=${KRACKPOT_TABLE_PLACEMENT}
+    KRACKPOT_FULL_BATCH_FAST=$<BOOL:${KRACKPOT_FULL_BATCH_FAST}>
+    KRACKPOT_HASH_REG_ABI=$<BOOL:${KRACKPOT_HASH_REG_ABI}>
+    KRACKPOT_WINDOWED_INIT=$<BOOL:${KRACKPOT_WINDOWED_INIT}>
     KRACKPOT_RIPEMD_UNROLL=${KRACKPOT_RIPEMD_UNROLL}
     KRACKPOT_HASH_NOINLINE=$<BOOL:${KRACKPOT_HASH_NOINLINE}>
     KRACKPOT_POINT_SHARED=$<BOOL:${KRACKPOT_POINT_SHARED}>

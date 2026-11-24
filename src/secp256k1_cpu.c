@@ -434,6 +434,48 @@ int build_offset_table_cpu(uint256_t *table_x, uint256_t *table_y,
     return 0;
 }
 
+int build_windowed_offset_table_cpu(uint256_t *table_x, uint256_t *table_y,
+                                    uint32_t stride, int bits, int window_bits) {
+    if (bits <= 0 || window_bits <= 0 || window_bits > 8) return -1;
+
+    uint256_t scalar;
+    for (int i = 0; i < 8; i++) scalar.limbs[i] = 0;
+    scalar.limbs[0] = stride;
+
+    jacobian_cpu_t base_w;
+    scalar_mul_g_cpu(&scalar, &base_w);
+
+    int idx = 0;
+    for (int bit = 0; bit < bits; bit += window_bits) {
+        int rem = bits - bit;
+        int wbits = rem < window_bits ? rem : window_bits;
+        int max_d = (1 << wbits) - 1;
+
+        uint256_t bx, by;
+        if (jacobian_to_affine_cpu(&base_w, &bx, &by) != 0) return -1;
+
+        jacobian_cpu_t acc = base_w;
+        table_x[idx] = bx;
+        table_y[idx] = by;
+        idx++;
+
+        for (int d = 2; d <= max_d; d++) {
+            point_add_mixed_cpu(&acc, &bx, &by, &acc);
+            if (jacobian_to_affine_cpu(&acc, &table_x[idx], &table_y[idx]) != 0) {
+                return -1;
+            }
+            idx++;
+        }
+
+        if (bit + window_bits < bits) {
+            for (int j = 0; j < window_bits; j++) {
+                point_double_cpu(&base_w, &base_w);
+            }
+        }
+    }
+    return 0;
+}
+
 int privkey_in_range(const uint256_t *priv, const uint256_t *range_start,
                      const uint256_t *range_end) {
     return u256_geq_cpu(priv, range_start) && u256_geq_cpu(range_end, priv);
@@ -576,6 +618,44 @@ int secp256k1_cpu_selftest(void) {
         privkey_in_range(&above, &start, &end)) {
         fprintf(stderr, "secp selftest: range check failed\n");
         fails++;
+    }
+
+    /* Windowed offset table verification across 22-bit thread indices. */
+    {
+        const uint32_t wstride = 1028u;
+        uint256_t wx[78], wy[78];
+        if (build_windowed_offset_table_cpu(wx, wy, wstride, 22, 4) != 0) {
+            fprintf(stderr, "secp selftest: build_windowed_offset_table_cpu failed\n");
+            fails++;
+        } else {
+            const uint32_t tids[] = {
+                1u, 15u, 16u, 17u, 255u, 256u, 5000u, 0x15a3c7u, 0x200000u, 0x3fffffu
+            };
+            for (size_t ti = 0; ti < sizeof(tids) / sizeof(tids[0]); ti++) {
+                uint32_t t = tids[ti];
+                jacobian_cpu_t acc = point_infinity_cpu();
+                for (int w = 0; w < 6; w++) {
+                    uint32_t mask = (w == 5) ? 0x3u : 0xfu;
+                    uint32_t d = (t >> (w * 4)) & mask;
+                    if (d != 0u) {
+                        uint32_t idx = (uint32_t)(w * 15) + (d - 1u);
+                        point_add_mixed_cpu(&acc, &wx[idx], &wy[idx], &acc);
+                    }
+                }
+                uint256_t got_x, got_y, want_x, want_y, k_sc;
+                for (int j = 0; j < 8; j++) k_sc.limbs[j] = 0;
+                uint64_t prod = (uint64_t)t * wstride;
+                k_sc.limbs[0] = (uint32_t)(prod & 0xffffffffu);
+                k_sc.limbs[1] = (uint32_t)(prod >> 32);
+                if (jacobian_to_affine_cpu(&acc, &got_x, &got_y) != 0 ||
+                    scalar_mul_cpu(&k_sc, &want_x, &want_y) != 0 ||
+                    !u256_eq_cpu(&got_x, &want_x) || !u256_eq_cpu(&got_y, &want_y)) {
+                    fprintf(stderr, "secp selftest: windowed offset mismatch at t=0x%x\n", t);
+                    fails++;
+                    break;
+                }
+            }
+        }
     }
 
     if (fails == 0) printf("secp256k1_cpu: all known-answer tests passed\n");

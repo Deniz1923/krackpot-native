@@ -18,20 +18,26 @@ fused-reduction, [PTX multiply](multiplication-ptx-experiments-2026-11-15.md),
 promotions remain documented in their dated reports.
 [PTX symmetric squaring results](square-ptx-experiments-2026-11-23.md)
 
-**Latest completed experiment: PTX geometry & register-cap re-sweep (`#9`,
-`geometry-ptx`).** All 9 builds (`baseline` plus `reg80`, `reg128`, `reg0`,
-`half64`, `half256`, `batches2`, `batches8`, `block128`) passed all four GPU
-correctness suites (`36/36`, peak `78.44°C`). `reg128` cleared screening
-(`+3.00%` raw, `+0.75%` clock-normalized) but failed 4-pair 256 Mi confirmation
-(−0.34% raw median, −1.08% clock-normalized), while `baseline` reached up to
-1,403.84 Mkeys/s. Every other geometry variant lost screening (−0.09% to
-−6.15%), confirming `cap96 / H128 / G4 / block64` remains the local optimum on
-the 21,040-SASS PTX kernel. Production retained unchanged. See the
-[geometry-ptx report](geometry-ptx-experiments-2026-11-24.md).
+**Latest completed experiment: kernel-side optimization batch (`#7` full-batch
+fast path, `#14` 4-bit windowed init, `#15` table placement & aliasing, and
+register-ABI `hash_match_reg`).** All 6 builds passed `24/24` GPU correctness
+checks (peak `78.50°C`, including expanded mixed full-batch/partial-tail and
+22-bit windowed checks). Despite major static reductions (`const-tables`:
+`206 -> 38 LDG`; `hash-reg-abi`: `-64 B` stack and `-14 LDL / -13 STL`;
+`windowed-init`: `21,040 -> 13,512` SASS, `-35.8%`), no candidate beat
+production (`measured_winners: []`): `restrict-hoist` cleared screening
+(`+2.19%`) but confirmed flat (−0.04% raw, −1.70% clock-normalized, up to
+1,407.41 Mkeys/s), while `const-tables` (−0.22%), `full-batch` (+0.59% raw /
+−1.06% clock-norm), `hash-reg-abi` (−2.30%), and `windowed-init` (−1.17% raw /
+−2.29% clock-norm) did not advance. Production retained unchanged, confirming
+that non-ALU savings remain hidden behind the saturated INT32 math pipeline.
+See the [kernel-opt report](kernel-opt-experiments-2026-11-24.md).
 
-Previously closed without promotion: hash-side batch (`#23` SHA constant
-folding, `#24` RIPEMD-160 `out[2]` early-exit, `#27` `PRMT` pubkey packing;
-see [hash-opt report](hash-opt-experiments-2026-11-23.md)).
+Previously closed without promotion: PTX geometry & register-cap re-sweep
+(`#9`, `geometry-ptx`; see
+[geometry-ptx report](geometry-ptx-experiments-2026-11-24.md)) and hash-side
+batch (`#23` SHA constant folding, `#24` RIPEMD-160 `out[2]` early-exit, `#27`
+`PRMT` pubkey packing; see [hash-opt report](hash-opt-experiments-2026-11-23.md)).
 
 Previously promoted: PTX symmetric column squaring (item 25, +3.03% median,
 see [square-ptx report](square-ptx-experiments-2026-11-23.md)), PTX field
@@ -48,15 +54,15 @@ RIPEMD-160 tables (item 22, +9.83% median, see
 | 4 | Reproducible optimized build preset | The `production-sm89` preset and `--fresh` recreate the promoted settings without inheriting experiment flags. `build.sh` still builds the standard configuration in `build/`. |
 | 5 | Benchmark confidence and efficiency | Reports now show paired gain spread, temperatures, and sampled SM clocks and power. Larger repeat sets and statistical uncertainty for close outcomes remain open. See [report interpretation](optimization-suite.md#gpu-run-order-and-decision-rules). |
 | 6 | Broader independent math tests | CPU checks passed across four arithmetic flag combinations; matching GPU field/curve, square/inverse, hash and pipeline checks passed for all three experiment builds. See [arithmetic batch](arithmetic-experiments.md). |
-| 7 | Full-batch and partial-tail specialization | Remove unnecessary boundary checks from complete batches while retaining exact clipping at range/exclusion boundaries. Require independent no-overrun and checkpoint tests. |
+| 7 | Full-batch and partial-tail specialization | Completed in [`kernel-opt` batch](kernel-opt-experiments-2026-11-24.md) (`KRACKPOT_FULL_BATCH_FAST`): passed expanded mixed full-batch/partial-tail GPU & CPU-emulator checks, removed 257 per-key tail checks/batch and dead final centre advance, but screening was +0.59% raw / −1.06% clock-normalized. Production retained; option defaults off. |
 | 8 | Finer function boundaries | Completed [SHA/RIPEMD/inversion boundary batch](function-boundary-experiments-2026-11-08.md): all passed correctness; separate SHA and RIPEMD lost screening, and inversion failed confirmation (median−1.39%). Production retained. Point-setup boundaries remain untested. |
 | 9 | Retune geometry around the winner | Completed [fused-reduction geometry batch](geometry-experiments-2026-11-08.md) and the full [21,040-SASS PTX geometry re-sweep](geometry-ptx-experiments-2026-11-24.md) (`reg80`/`reg128`/`reg0`, `half64`/`half256`, `batches2`/`batches8`, `block128`): all 9 builds passed GPU correctness (`36/36`), `reg128` failed confirmation (−0.34% raw / −1.08% clock-normalized), and no other variant beat `cap96 / H128 / G4 / block64` (up to 1,403.84 Mkeys/s). Production retained. |
 | 10 | Share paired point-calculation work | Completed [shared coordinate sum and negative-centre candidate](paired-point-experiment-2026-11-15.md). Independent paired oracles and GPU pipeline passed; screening was effectively tied/+1.21% (median+0.60%), below the confirmation gate. Production retained. More substantial paired formulas remain untested. |
 | 11 | Targeted integer intrinsics/PTX | Completed [three multiplication carry-chain candidates](multiplication-ptx-experiments-2026-11-15.md). PTX column accumulation passed expanded GPU oracles, won all four confirmation pairs (median+16.30%) and passed cross-build checkpoint continuation. Promoted into the launcher’s production executable; other instruction targets remain unexplored. |
 | 12 | Modular-reduction scheduling | [Explicit PTX carries and folding during multiplication](arithmetic-experiments.md#reduction-after-ptx-column-multiplication) passed the independent oracles. Median screening gains were −4.01% and +0.53% respectively, so neither advanced to confirmation. |
 | 13 | Inversion temporary lifetimes | [Reused one 32-byte slot](arithmetic-experiments.md#inversion-slot-reuse-and-dispatch-alignment). Correctness passed, stack fell by 32 bytes, and median screening gain was +0.42%. Dependency-chain changes remain open. |
-| 14 | Windowed thread-point initialization | Precompute larger steps to replace some per-thread bit-by-bit mixed additions. Account for table construction and real end-to-end cost. |
-| 15 | Table placement and alias information | Test constant/read-only tables and justified restricted pointers. Measure address/load instruction and register costs; old profiles do not show DRAM saturation. |
+| 14 | Windowed thread-point initialization | Completed in [`kernel-opt` batch](kernel-opt-experiments-2026-11-24.md) (`KRACKPOT_WINDOWED_INIT`): 4-bit 78-entry windowed table passed 22-bit CPU & GPU tests and shrank static SASS 35.8% (`21,040 -> 13,512`), but screening was −1.17% raw / −2.29% clock-normalized. Production retained; option defaults off. |
+| 15 | Table placement and alias information | Completed in [`kernel-opt` batch](kernel-opt-experiments-2026-11-24.md) (`KRACKPOT_TABLE_PLACEMENT=1/2`): `restrict-hoist` (`-81 LDG`) confirmed flat (−0.04% raw / −1.70% clock-norm) and `const-tables` (`206 -> 38 LDG`, `-9 LDL / -8 STL`) screened −0.22% raw / −0.59% clock-norm. Production retained; option defaults off. |
 | 16 | Dispatch size/alignment | [Compared 260,536,320 keys per launch with the current cap](arithmetic-experiments.md#inversion-slot-reuse-and-dispatch-alignment). Four paired synthetic runs yielded +0.02% median with mixed results. Other launch sizes remain untested. |
 | 17 | Reuse point state across dispatches | Bounded ephemeral cache within contiguous work; invalidate it for changed positions, geometry or device state. Ordinary saved key positions must still reconstruct everything after restart. |
 | 18 | Separate curve and hash kernels | Completed [split-kernel batch](split-kernel-experiments-2026-11-23.md): coalesced 32.125 B/key bounded buffer and six per-stage register/block variants passed GPU oracles, tile-boundary/exact-tail checks and cross-build checkpoint resume, but lost ABBA screening (median −5.00% to −15.87%). Production retained; option stays off by default. |

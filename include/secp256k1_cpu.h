@@ -26,6 +26,12 @@ int build_kg_table_cpu(uint256_t *table_x, uint256_t *table_y, int half);
 int build_offset_table_cpu(uint256_t *table_x, uint256_t *table_y,
                            uint32_t stride, int bits);
 
+/* Windowed offset table for window_bits-wide digits covering `bits` bits.
+ * For window w (0-based), stores d * (2^(w*window_bits) * stride) * G for
+ * d in [1, (1<<wbits)-1], packed consecutively in window order. */
+int build_windowed_offset_table_cpu(uint256_t *table_x, uint256_t *table_y,
+                                    uint32_t stride, int bits, int window_bits);
+
 int privkey_in_range(const uint256_t *priv, const uint256_t *range_start,
                      const uint256_t *range_end);
 

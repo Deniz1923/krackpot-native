@@ -338,4 +338,24 @@ class SuiteTests(unittest.TestCase):
             self.assertEqual({k for k,v in c['flags'].items() if v!=base[k]},{expected_knobs[c['name']]})
             self.assertEqual(c['build_tag'],'geom-ptx-'+c['name'])
 
+    def test_kernel_opt_batch_isolates_one_knob_on_promoted_baseline(self):
+        configs=module().candidates('kernel-opt');base=configs[0]['flags']
+        expected_knobs={'restrict-hoist':'KRACKPOT_TABLE_PLACEMENT',
+                        'const-tables':'KRACKPOT_TABLE_PLACEMENT',
+                        'full-batch':'KRACKPOT_FULL_BATCH_FAST',
+                        'hash-reg-abi':'KRACKPOT_HASH_REG_ABI',
+                        'windowed-init':'KRACKPOT_WINDOWED_INIT'}
+        self.assertEqual([c['name'] for c in configs],['baseline']+list(expected_knobs))
+        self.assertEqual(base['KRACKPOT_SQUARE_PTX'],'3')
+        self.assertEqual(base['KRACKPOT_ADD_PTX'],'ON')
+        self.assertEqual(base['KRACKPOT_REDUCE_COMPACT'],'ON')
+        self.assertEqual(base['KRACKPOT_RIPEMD_SCHEDULE'],'3')
+        self.assertEqual(base['KRACKPOT_TABLE_PLACEMENT'],'0')
+        self.assertEqual(base['KRACKPOT_FULL_BATCH_FAST'],'OFF')
+        self.assertEqual(base['KRACKPOT_HASH_REG_ABI'],'OFF')
+        self.assertEqual(base['KRACKPOT_WINDOWED_INIT'],'OFF')
+        for c in configs[1:]:
+            self.assertEqual({k for k,v in c['flags'].items() if v!=base[k]},{expected_knobs[c['name']]})
+            self.assertEqual(c['build_tag'],'kernel-opt-'+c['name'])
+
 if __name__=='__main__':unittest.main()
