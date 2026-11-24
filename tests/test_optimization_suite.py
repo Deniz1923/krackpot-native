@@ -386,4 +386,17 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual({k for k,v in configs[3]['flags'].items() if v!=base[k]},{'KRACKPOT_BATCH_HALF','KRACKPOT_BATCHES_PER_THREAD'})
         self.assertEqual({k for k,v in configs[4]['flags'].items() if v!=base[k]},{'KRACKPOT_BATCH_HALF','KRACKPOT_BATCHES_PER_THREAD'})
 
+    def test_fma_offload_batch_isolates_hash_fma_on_promoted_safegcd(self):
+        configs=module().candidates('fma-offload');base=configs[0]['flags']
+        self.assertEqual([c['name'] for c in configs],
+                         ['baseline','fma-shr-add','fma-all-add','fma-rot-light','fma-rot-heavy'])
+        self.assertEqual(base['KRACKPOT_INV_SAFEGCD'],'ON')
+        self.assertEqual(base['KRACKPOT_RIPEMD_SCHEDULE'],'3')
+        self.assertEqual(base['KRACKPOT_SHA_SCHEDULE'],'0')
+        self.assertEqual(base['KRACKPOT_HASH_FMA'],'0')
+        for idx,c in enumerate(configs[1:],1):
+            self.assertEqual({k for k,v in c['flags'].items() if v!=base[k]},{'KRACKPOT_HASH_FMA'})
+            self.assertEqual(c['flags']['KRACKPOT_HASH_FMA'],str(idx))
+            self.assertEqual(c['build_tag'],'fma-offload-'+c['name'])
+
 if __name__=='__main__':unittest.main()

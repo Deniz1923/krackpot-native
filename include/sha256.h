@@ -37,6 +37,56 @@ __device__ __constant__ uint32_t SHA256_K[64] = {
     0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
 };
 
+#ifndef KRACKPOT_HASH_FMA
+#define KRACKPOT_HASH_FMA 0
+#endif
+#if KRACKPOT_HASH_FMA < 0 || KRACKPOT_HASH_FMA > 4
+#error Unsupported KRACKPOT_HASH_FMA value
+#endif
+
+#ifndef KP_FMA_HELPERS_DEFINED
+#define KP_FMA_HELPERS_DEFINED
+#if defined(__CUDA_ARCH__) && KRACKPOT_HASH_FMA
+static __device__ __forceinline__ uint32_t kp_fma_one(void) {
+    return (blockDim.x != 0u) ? 1u : 0u;
+}
+static __device__ __forceinline__ uint32_t kp_fma_add(uint32_t a, uint32_t b, uint32_t one) {
+    uint32_t d;
+    asm("mad.lo.u32 %0, %1, %2, %3;" : "=r"(d) : "r"(a), "r"(one), "r"(b));
+    return d;
+}
+static __device__ __forceinline__ uint32_t kp_fma_shr(uint32_t x, uint32_t n) {
+    uint32_t d;
+    asm("mul.hi.u32 %0, %1, %2;" : "=r"(d) : "r"(x), "r"(1u << (32u - n)));
+    return d;
+}
+static __device__ __forceinline__ uint32_t kp_fma_rotr(uint32_t x, uint32_t n, uint32_t one) {
+    uint32_t d;
+    asm("{ .reg .u64 p; .reg .u32 lo, hi;\n\t"
+        "mul.wide.u32 p, %1, %2;\n\t"
+        "mov.b64 {lo, hi}, p;\n\t"
+        "mad.lo.u32 %0, lo, %3, hi; }"
+        : "=r"(d) : "r"(x), "r"(1u << (32u - n)), "r"(one));
+    return d;
+}
+static __device__ __forceinline__ uint32_t kp_fma_rotl(uint32_t x, uint32_t n, uint32_t one) {
+    uint32_t d;
+    asm("{ .reg .u64 p; .reg .u32 lo, hi;\n\t"
+        "mul.wide.u32 p, %1, %2;\n\t"
+        "mov.b64 {lo, hi}, p;\n\t"
+        "mad.lo.u32 %0, lo, %3, hi; }"
+        : "=r"(d) : "r"(x), "r"(1u << n), "r"(one));
+    return d;
+}
+#else
+static __device__ __forceinline__ uint32_t kp_fma_one(void) { return 1u; }
+static __device__ __forceinline__ uint32_t kp_fma_add(uint32_t a, uint32_t b, uint32_t one) { return a * one + b; }
+static __device__ __forceinline__ uint32_t kp_fma_shr(uint32_t x, uint32_t n) { return x >> n; }
+static __device__ __forceinline__ uint32_t kp_fma_rotr(uint32_t x, uint32_t n, uint32_t one) { (void)one; return (x >> n) | (x << (32u - n)); }
+static __device__ __forceinline__ uint32_t kp_fma_rotl(uint32_t x, uint32_t n, uint32_t one) { (void)one; return (x << n) | (x >> (32u - n)); }
+#endif
+#endif
+
 __device__ __forceinline__ uint32_t rotr32(uint32_t x, uint32_t n) {
     return (x >> n) | (x << (32 - n));
 }
@@ -64,6 +114,44 @@ __device__ __forceinline__ uint32_t sha256_gamma0(uint32_t x) {
 __device__ __forceinline__ uint32_t sha256_gamma1(uint32_t x) {
     return rotr32(x, 17) ^ rotr32(x, 19) ^ (x >> 10);
 }
+
+#if KRACKPOT_HASH_FMA
+__device__ __forceinline__ uint32_t sha256_sigma0_fma(uint32_t x, uint32_t one) {
+#if KRACKPOT_HASH_FMA >= 3
+    return rotr32(x, 2) ^ rotr32(x, 13) ^ kp_fma_rotr(x, 22, one);
+#else
+    (void)one;
+    return sha256_sigma0(x);
+#endif
+}
+
+__device__ __forceinline__ uint32_t sha256_sigma1_fma(uint32_t x, uint32_t one) {
+#if KRACKPOT_HASH_FMA >= 3
+    return rotr32(x, 6) ^ rotr32(x, 11) ^ kp_fma_rotr(x, 25, one);
+#else
+    (void)one;
+    return sha256_sigma1(x);
+#endif
+}
+
+__device__ __forceinline__ uint32_t sha256_gamma0_fma(uint32_t x, uint32_t one) {
+#if KRACKPOT_HASH_FMA == 3
+    return rotr32(x, 7) ^ kp_fma_rotr(x, 18, one) ^ kp_fma_shr(x, 3);
+#else
+    (void)one;
+    return rotr32(x, 7) ^ rotr32(x, 18) ^ kp_fma_shr(x, 3);
+#endif
+}
+
+__device__ __forceinline__ uint32_t sha256_gamma1_fma(uint32_t x, uint32_t one) {
+#if KRACKPOT_HASH_FMA == 3
+    return rotr32(x, 17) ^ kp_fma_rotr(x, 19, one) ^ kp_fma_shr(x, 10);
+#else
+    (void)one;
+    return rotr32(x, 17) ^ rotr32(x, 19) ^ kp_fma_shr(x, 10);
+#endif
+}
+#endif
 
 // Exactly 33 message bytes, packed big-endian into nine words.
 // The ninth word contains the final message byte in its high eight bits.
@@ -186,10 +274,35 @@ __device__ void sha256_pubkey33_expanded(const uint32_t w[9], uint32_t out[8]) {
     W[15] = 264;
     
     // Message schedule
+    #if KRACKPOT_HASH_FMA
+    uint32_t fma_one = kp_fma_one();
+    #pragma unroll
+    for (int i = 16; i < 64; i++) {
+        uint32_t g0 = (i >= 24 && i <= 29) ? 0u : sha256_gamma0_fma(W[i-15], fma_one);
+        uint32_t g1 = (i == 16) ? 0u : sha256_gamma1_fma(W[i-2], fma_one);
+        #if KRACKPOT_HASH_FMA == 2 || KRACKPOT_HASH_FMA == 4
+        if (i >= 32) {
+            W[i] = kp_fma_add(kp_fma_add(W[i-16], g0, fma_one),
+                              kp_fma_add(W[i-7], g1, fma_one), fma_one);
+        } else if (i >= 18) {
+            W[i] = kp_fma_add(W[i-16] + g0 + W[i-7], g1, fma_one);
+        } else {
+            W[i] = W[i-16] + g0 + W[i-7] + g1;
+        }
+        #else
+        if (i >= 18) {
+            W[i] = kp_fma_add(W[i-16] + g0 + W[i-7], g1, fma_one);
+        } else {
+            W[i] = W[i-16] + g0 + W[i-7] + g1;
+        }
+        #endif
+    }
+    #else
     #pragma unroll
     for (int i = 16; i < 64; i++) {
         W[i] = W[i-16] + sha256_gamma0(W[i-15]) + W[i-7] + sha256_gamma1(W[i-2]);
     }
+    #endif
     #if KRACKPOT_SHA_SCHEDULE
     #pragma unroll
     for (int i = 0; i < 64; i++) W[i] += SHA256_K[i];
@@ -223,6 +336,45 @@ __device__ void sha256_pubkey33_expanded(const uint32_t w[9], uint32_t out[8]) {
             : "=r"(next_a), "=r"(next_e)
             : "r"(a), "r"(b), "r"(c), "r"(d), "r"(e), "r"(f), "r"(g), "r"(h), "r"(W[i]));
         h=g; g=f; f=e; e=next_e; d=c; c=b; b=a; a=next_a;
+        #elif KRACKPOT_HASH_FMA
+        if (i == 0) {
+            uint32_t S1 = sha256_sigma1(e);
+            uint32_t ch = sha256_ch(e, f, g);
+            uint32_t t1 = h + S1 + ch + SHA256_K[0] + W[0];
+            uint32_t S0 = sha256_sigma0(a);
+            uint32_t maj = sha256_maj(a, b, c);
+            uint32_t t2 = S0 + maj;
+            h = g; g = f; f = e;
+            e = kp_fma_add(d, t1, fma_one);
+            d = c; c = b; b = a;
+            a = kp_fma_add(t1, t2, fma_one);
+        } else {
+            uint32_t S1 = sha256_sigma1_fma(e, fma_one);
+            uint32_t ch = sha256_ch(e, f, g);
+            #if KRACKPOT_HASH_FMA == 2 || KRACKPOT_HASH_FMA == 4
+            uint32_t wk = (i >= 9 && i <= 14) ? SHA256_K[i]
+                        : (i == 15) ? (SHA256_K[15] + 264u)
+                        : kp_fma_add(W[i], SHA256_K[i], fma_one);
+            uint32_t t1 = kp_fma_add(kp_fma_add(h, wk, fma_one),
+                                     kp_fma_add(S1, ch, fma_one), fma_one);
+            uint32_t S0 = sha256_sigma0_fma(a, fma_one);
+            uint32_t maj = sha256_maj(a, b, c);
+            uint32_t t2 = kp_fma_add(S0, maj, fma_one);
+            h = g; g = f; f = e;
+            e = kp_fma_add(d, t1, fma_one);
+            d = c; c = b; b = a;
+            a = kp_fma_add(t1, t2, fma_one);
+            #else
+            uint32_t t1 = h + S1 + ch + SHA256_K[i] + W[i];
+            uint32_t S0 = sha256_sigma0_fma(a, fma_one);
+            uint32_t maj = sha256_maj(a, b, c);
+            uint32_t t2 = S0 + maj;
+            h = g; g = f; f = e;
+            e = kp_fma_add(d, t1, fma_one);
+            d = c; c = b; b = a;
+            a = t1 + t2;
+            #endif
+        }
         #else
         uint32_t S1 = sha256_sigma1(e);
         uint32_t ch = sha256_ch(e, f, g);
@@ -242,6 +394,16 @@ __device__ void sha256_pubkey33_expanded(const uint32_t w[9], uint32_t out[8]) {
         #endif
     }
     
+    #if KRACKPOT_HASH_FMA
+    out[0] = kp_fma_add(a, 0x6a09e667u, fma_one);
+    out[1] = kp_fma_add(b, 0xbb67ae85u, fma_one);
+    out[2] = kp_fma_add(c, 0x3c6ef372u, fma_one);
+    out[3] = kp_fma_add(d, 0xa54ff53au, fma_one);
+    out[4] = kp_fma_add(e, 0x510e527fu, fma_one);
+    out[5] = kp_fma_add(f, 0x9b05688cu, fma_one);
+    out[6] = kp_fma_add(g, 0x1f83d9abu, fma_one);
+    out[7] = kp_fma_add(h, 0x5be0cd19u, fma_one);
+    #else
     out[0] = 0x6a09e667 + a;
     out[1] = 0xbb67ae85 + b;
     out[2] = 0x3c6ef372 + c;
@@ -250,6 +412,7 @@ __device__ void sha256_pubkey33_expanded(const uint32_t w[9], uint32_t out[8]) {
     out[5] = 0x9b05688c + f;
     out[6] = 0x1f83d9ab + g;
     out[7] = 0x5be0cd19 + h;
+    #endif
 #endif
 }
 

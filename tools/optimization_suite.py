@@ -32,6 +32,7 @@ DEFAULTS=dict(KRACKPOT_MAX_REGISTERS='96',KRACKPOT_BATCH_HALF='128',
               KRACKPOT_TABLE_PLACEMENT='0',KRACKPOT_FULL_BATCH_FAST='OFF',
               KRACKPOT_HASH_REG_ABI='OFF',KRACKPOT_WINDOWED_INIT='OFF',
               KRACKPOT_REDUCE_PTX='OFF',KRACKPOT_LAZY_MOD='OFF',KRACKPOT_INV_SAFEGCD='OFF',
+              KRACKPOT_HASH_FMA='0',
               KRACKPOT_REDUCE_SCHEDULE='0',KRACKPOT_INVERSE_COMPACT='OFF',
               KRACKPOT_ADD_PTX='OFF',KRACKPOT_REDUCE_COMPACT='OFF',KRACKPOT_SQUARE_PTX='0',
               KRACKPOT_SPLIT_KERNELS='OFF',KRACKPOT_SPLIT_BUFFER_KEYS='33554432',
@@ -51,6 +52,17 @@ def source_fingerprint(root):
     return h.hexdigest()
 
 def candidates(batch='original'):
+    if batch=='fma-offload':
+        baseline=DEFAULTS|dict(KRACKPOT_HASH_NOINLINE='ON',KRACKPOT_REDUCE_FUSED='ON',
+                               KRACKPOT_MUL_PTX='3',KRACKPOT_SQUARE_PTX='3',
+                               KRACKPOT_RIPEMD_SCHEDULE='3',KRACKPOT_ADD_PTX='ON',
+                               KRACKPOT_REDUCE_COMPACT='ON',KRACKPOT_INV_SAFEGCD='ON')
+        variants=[('baseline',{}),
+                  ('fma-shr-add',dict(KRACKPOT_HASH_FMA='1')),
+                  ('fma-all-add',dict(KRACKPOT_HASH_FMA='2')),
+                  ('fma-rot-light',dict(KRACKPOT_HASH_FMA='3')),
+                  ('fma-rot-heavy',dict(KRACKPOT_HASH_FMA='4'))]
+        return [dict(name=n,build_tag='fma-offload-'+n,flags=baseline|f) for n,f in variants]
     if batch=='safegcd-opt':
         baseline=DEFAULTS|dict(KRACKPOT_HASH_NOINLINE='ON',KRACKPOT_REDUCE_FUSED='ON',
                                KRACKPOT_MUL_PTX='3',KRACKPOT_SQUARE_PTX='3',
@@ -304,7 +316,7 @@ def prepare(batch='original',prepared_path=None):
     from test_hash_variants import vectors
     from test_square import cases,P
     hash_path=prepared_path.parent/'hash-vectors.bin'
-    count=vectors(hash_path,random_messages=16384 if batch in ('hash-scheduling','ripemd-const','hash-opt','ripemd-early') else 1024)
+    count=vectors(hash_path,random_messages=16384 if batch in ('hash-scheduling','ripemd-const','hash-opt','ripemd-early','fma-offload') else 1024)
     arithmetic=prepared_path.parent/'arithmetic-vectors.bin';values=cases()
     with arithmetic.open('wb') as f:
         f.write(struct.pack('<I',len(values)))
@@ -451,7 +463,7 @@ def main():
     modes=parser.add_mutually_exclusive_group(required=True)
     modes.add_argument('--plan',action='store_true');modes.add_argument('--prepare',action='store_true')
     modes.add_argument('--run',action='store_true');modes.add_argument('--resume',type=Path)
-    parser.add_argument('--batch',choices=('original','arithmetic','geometry','boundaries','mul-ptx','hash-scheduling','point-pairs','reduction','inversion','split-kernels','ripemd-const','field-ptx','square-ptx','hash-opt','ripemd-early','geometry-ptx','kernel-opt','int32-opt','safegcd-opt'),default='original')
+    parser.add_argument('--batch',choices=('original','arithmetic','geometry','boundaries','mul-ptx','hash-scheduling','point-pairs','reduction','inversion','split-kernels','ripemd-const','field-ptx','square-ptx','hash-opt','ripemd-early','geometry-ptx','kernel-opt','int32-opt','safegcd-opt','fma-offload'),default='original')
     parser.add_argument('--allow-gpu',action='store_true');args=parser.parse_args()
     prepared_path=PREPARED if args.batch=='original' else ROOT/f'runs/{args.batch}-suite/prepared.json'
     if args.plan:

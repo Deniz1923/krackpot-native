@@ -20,17 +20,23 @@ fused-reduction, [PTX multiply](multiplication-ptx-experiments-2026-11-15.md),
 [`safegcd` / `int32-opt`](int32-opt-experiments-2026-11-24.md) promotions remain
 documented in their dated reports.
 
-**Latest completed experiment: `safegcd-opt` follow-up batch (`lazy-mod` and
-smaller `BATCH_HALF=64/32` on top of promoted `safegcd`).** All 5 builds passed
-`20/20` GPU correctness checks (`56,139` field/curve + `20,808` inverse +
-`1,284` hash + pipeline, peak `79.75°C`) with `measured_winners: []`. Promoted
-`safegcd` (`H128/G4`) reached up to **`1,462.05 Mkeys/s`** (`1,980 MHz`),
-`half64` (`2,368 B` stack) won 4/4 raw confirmation pairs at `+1.54%` raw /
-`+0.77%` clock-normalized (below the `> 2%` gate), `half64-g8` (−1.66% raw /
-−3.80% clock-norm) and `half32-g8` (−1.98% raw / −6.38% clock-norm) lost
-confirmation, and `lazy-mod` screened −1.33% raw / +0.38% clock-norm. Promoted
-`safegcd` (`H128/G4`, `cap96`, `block64`) is retained unchanged. See the
-[safegcd-opt report](safegcd-opt-experiments-2026-11-24.md).
+**Latest completed experiment: `fma-offload` batch (`#31`: FMA-pipe offload for
+SHA-256 & RIPEMD-160 via `KRACKPOT_HASH_FMA=1..4`).** All 5 builds passed
+`20/20` GPU correctness checks (`16,644` hash + `20,808` inverse + `18,138`
+field/curve + pipeline, peak `78.46°C`) with `measured_winners: []`. The
+hardware dual-issue hypothesis was confirmed in silicon — `fma-all-add`
+(`1.19:1` ALU:FMA in `hash_affine`) gained **`+5.54%` clock-normalized IPC**
+(`+5.29%` to `+5.79%`) and `fma-shr-add` gained `+2.15%` confirmation median
+clk-norm — **but the RTX 4070 Laptop GPU's 90 W TDP cap pulled SM clocks down
+−135 to −172 MHz (−7.5%)** under `IMAD` + dual-pipe switching power, leaving
+raw throughput at −2.43% (`fma-all-add`) and +0.13% (`fma-shr-add`). Promoted
+`safegcd` (`H128/G4`, `cap96`, `block64`) is retained unchanged (`KRACKPOT_HASH_FMA=0`).
+See the [fma-offload report](fma-offload-experiments-2026-11-25.md).
+
+Previously closed without promotion: `safegcd-opt` follow-up batch (`lazy-mod`
+and smaller `BATCH_HALF=64/32`; `safegcd` peaked at `1,462.05 Mkeys/s`, `half64`
+won 4/4 raw pairs at `+1.54%` raw / `+0.77%` clk-norm, below the `> 2%` gate;
+see [safegcd-opt report](safegcd-opt-experiments-2026-11-24.md)).
 
 Previously promoted: dynamic INT32 batch (`#28`: Bernstein-Yang `safegcd`,
 `KRACKPOT_INV_SAFEGCD=ON`, +3.21% raw / +5.57% clock-normalized median, up to
@@ -84,7 +90,7 @@ RIPEMD-160 tables (item 22, +9.83% median, see
 | 28 | Bernstein-Yang `safegcd` field inverse, PTX Fold-1, and lazy `mod_p_256` | Completed in [`int32-opt` batch](int32-opt-experiments-2026-11-24.md): **`safegcd` (`KRACKPOT_INV_SAFEGCD=ON`) promoted** into `build-reg96` and `production-sm89` (4/4 pairs, +3.21% raw / **+5.57% clock-normalized**, up to **`1,448.08–1,462.05 Mkeys/s`**, passed 56,139 field + 20,808 inverse GPU vectors and cross-build shuffled V3 checkpoint resume). `reduce-ptx` (+0.32%) was flat; `lazy-mod` (+4.13% screen, +1.75% confirm) and follow-up `safegcd-opt` (`H64/H32`) did not qualify. |
 | 29 | 1-level Karatsuba `u256_mul` (`128×128`) | Trade 25% of `IMAD.WIDE` (`64 -> 48`) for cheaper `IADD3`s if FMAheavy becomes limiting; note `#1` refresh showed `ALU` (`78.5%`) is currently far more saturated than `FMAheavy` (`31.2%`), so `#31` takes priority over Karatsuba. |
 | 30 | 2-way interleaved `hash_affine` (`P+iG` / `P-iG`) | Interleave `+i` and `-i` SHA-256/RIPEMD-160 streams to test intra-thread ILP against the `1.521` cyc/issue fixed-latency wait stall without blowing `cap96`. |
-| 31 | FMA / FP32-pipe offload to relieve the 78.5%-saturated ALU pipe | Directly motivated by the [Nov 25 hardware profile](safegcd-profile-2026-11-25.md) (`ALU` 78.51% active vs `FMA` 15.60% / `FMAheavy` 31.20% active, IPC capped at `2.04/4.00`): offload ALU-bound shifts (`x >> n` → `mul.hi.u32`), 32-bit additions (`a + b` → `mad.lo.u32`), and rotates (`rotr32`/`rotl32` → `mul.wide.u32` + `mad.lo.u32`) in SHA-256 and RIPEMD-160 onto the idle FMA pipe to unlock dual-pipe issue above 2.04 IPC. |
+| 31 | FMA / FP32-pipe offload to relieve the 78.5%-saturated ALU pipe | Completed [`fma-offload` batch](fma-offload-experiments-2026-11-25.md) (`KRACKPOT_HASH_FMA=1..4`): passed `20/20` GPU correctness (`16,644` hash vectors) with zero extra spills (`96` regs, `4,416 B` stack). Confirmed dual-pipe IPC gain in silicon (`fma-all-add` `1.19:1` ALU:FMA reached **+5.54% clock-normalized IPC**, `fma-shr-add` +2.15% confirm median), but the 90 W laptop GPU TDP cap clipped SM clocks by −135 to −172 MHz (−7.5%), yielding −2.43% raw (`fma-all-add`) and +0.13% raw (`fma-shr-add`). Production retained (`KRACKPOT_HASH_FMA=0`); opt-in flag kept for higher-TDP desktop GPUs. |
 
 ## Measurements already completed
 

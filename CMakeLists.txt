@@ -54,11 +54,12 @@ set(KRACKPOT_SHA_SCHEDULE "0" CACHE STRING "Expanded SHA scheduling: 0 baseline,
 set(KRACKPOT_RIPEMD_SCHEDULE "0" CACHE STRING "RIPEMD scheduling: 0 baseline, 1 prepare both lanes, 2 constexpr tables, 3 constexpr interleaved, 4 constexpr sequential lanes")
 option(KRACKPOT_RIPEMD_EARLY "Experimental RIPEMD-160 out[2] early-exit target match" OFF)
 option(KRACKPOT_PACK_PRMT "Experimental __byte_perm compressed pubkey packing" OFF)
+set(KRACKPOT_HASH_FMA "0" CACHE STRING "Experimental FMA-pipe hash offload: 0 off, 1 shr+2-add, 2 all-add, 3 balanced rot, 4 heavy rot")
 set(KRACKPOT_TABLE_PLACEMENT "0" CACHE STRING "Experimental table placement: 0 baseline, 1 restrict+hoist+ldg, 2 __constant__ tables")
 option(KRACKPOT_FULL_BATCH_FAST "Experimental full-batch fast path with partial-tail fallback" OFF)
 option(KRACKPOT_HASH_REG_ABI "Experimental register-ABI __noinline__ hash match" OFF)
 option(KRACKPOT_WINDOWED_INIT "Experimental 4-bit windowed thread-point initialization" OFF)
-if(NOT KRACKPOT_SHA_SCHEDULE MATCHES "^[0123]$" OR NOT KRACKPOT_RIPEMD_SCHEDULE MATCHES "^[01234]$")
+if(NOT KRACKPOT_SHA_SCHEDULE MATCHES "^[0123]$" OR NOT KRACKPOT_RIPEMD_SCHEDULE MATCHES "^[01234]$" OR NOT KRACKPOT_HASH_FMA MATCHES "^[01234]$")
     message(FATAL_ERROR "Unsupported hash scheduling option")
 endif()
 if(NOT KRACKPOT_TABLE_PLACEMENT MATCHES "^[012]$")
@@ -143,6 +144,7 @@ set(EXPERIMENT_DEFINITIONS
     KRACKPOT_RIPEMD_SCHEDULE=${KRACKPOT_RIPEMD_SCHEDULE}
     KRACKPOT_RIPEMD_EARLY=$<BOOL:${KRACKPOT_RIPEMD_EARLY}>
     KRACKPOT_PACK_PRMT=$<BOOL:${KRACKPOT_PACK_PRMT}>
+    KRACKPOT_HASH_FMA=${KRACKPOT_HASH_FMA}
     KRACKPOT_TABLE_PLACEMENT=${KRACKPOT_TABLE_PLACEMENT}
     KRACKPOT_FULL_BATCH_FAST=$<BOOL:${KRACKPOT_FULL_BATCH_FAST}>
     KRACKPOT_HASH_REG_ABI=$<BOOL:${KRACKPOT_HASH_REG_ABI}>

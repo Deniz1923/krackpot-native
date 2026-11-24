@@ -31,6 +31,7 @@ followed by `--plan`, `--prepare`, or `--run --allow-gpu`.
 | `kernel-opt` | [Table placement, full-batch fast path, register-ABI hash, and 4-bit windowed init](kernel-opt-experiments-2026-11-24.md) |
 | `int32-opt` | [Bernstein-Yang `safegcd` inverse, PTX Fold-1, and lazy `mod_p_256`](int32-opt-experiments-2026-11-24.md) |
 | `safegcd-opt` | [Follow-up `lazy-mod` and `BATCH_HALF=64/32` sweep on promoted `safegcd`](safegcd-opt-experiments-2026-11-24.md) |
+| `fma-offload` | [FMA-pipe offload for SHA-256 and RIPEMD-160](fma-offload-experiments-2026-11-25.md) |
 
 ## Commands
 

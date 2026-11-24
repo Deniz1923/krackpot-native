@@ -59,13 +59,15 @@ extern "C" int check_early_match(const uint32_t *input,const uint32_t *target) {
 #endif
 ''')
         count=0;pointer=ctypes.POINTER(ctypes.c_uint32)
-        configs=[(v,u,0,0) for v in (0,1,2) for u in (16,4)]
-        configs += [(0,16,s,r) for s,r in ((1,0),(2,0),(0,1),(1,1),(2,1),(0,2),(0,3),(0,4),(3,3))]
-        for variant,unroll,sha_schedule,rm_schedule in configs:
-            libpath=folder/f'hash-{variant}-{unroll}-{sha_schedule}-{rm_schedule}.so'
+        configs=[(v,u,0,0,0) for v in (0,1,2) for u in (16,4)]
+        configs += [(0,16,s,r,0) for s,r in ((1,0),(2,0),(0,1),(1,1),(2,1),(0,2),(0,3),(0,4),(3,3))]
+        configs += [(0,16,0,3,f) for f in (1,2,3,4)]
+        for variant,unroll,sha_schedule,rm_schedule,hash_fma in configs:
+            libpath=folder/f'hash-{variant}-{unroll}-{sha_schedule}-{rm_schedule}-{hash_fma}.so'
             subprocess.run(['c++','-O2','-shared','-fPIC','-I'+str(ROOT/'include'),
                             f'-DKRACKPOT_SHA_VARIANT={variant}',f'-DKRACKPOT_RIPEMD_UNROLL={unroll}',
                             f'-DKRACKPOT_SHA_SCHEDULE={sha_schedule}',f'-DKRACKPOT_RIPEMD_SCHEDULE={rm_schedule}',
+                            f'-DKRACKPOT_HASH_FMA={hash_fma}',
                             str(source),'-o',str(libpath)],check=True)
             lib=ctypes.CDLL(str(libpath));lib.check_hash.argtypes=[pointer]*3
             if variant:lib.direct_rolling.argtypes=[pointer]*2

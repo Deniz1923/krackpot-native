@@ -10,6 +10,56 @@
 #error Unsupported RIPEMD schedule
 #endif
 
+#ifndef KRACKPOT_HASH_FMA
+#define KRACKPOT_HASH_FMA 0
+#endif
+#if KRACKPOT_HASH_FMA < 0 || KRACKPOT_HASH_FMA > 4
+#error Unsupported KRACKPOT_HASH_FMA value
+#endif
+
+#ifndef KP_FMA_HELPERS_DEFINED
+#define KP_FMA_HELPERS_DEFINED
+#if defined(__CUDA_ARCH__) && KRACKPOT_HASH_FMA
+static __device__ __forceinline__ uint32_t kp_fma_one(void) {
+    return (blockDim.x != 0u) ? 1u : 0u;
+}
+static __device__ __forceinline__ uint32_t kp_fma_add(uint32_t a, uint32_t b, uint32_t one) {
+    uint32_t d;
+    asm("mad.lo.u32 %0, %1, %2, %3;" : "=r"(d) : "r"(a), "r"(one), "r"(b));
+    return d;
+}
+static __device__ __forceinline__ uint32_t kp_fma_shr(uint32_t x, uint32_t n) {
+    uint32_t d;
+    asm("mul.hi.u32 %0, %1, %2;" : "=r"(d) : "r"(x), "r"(1u << (32u - n)));
+    return d;
+}
+static __device__ __forceinline__ uint32_t kp_fma_rotr(uint32_t x, uint32_t n, uint32_t one) {
+    uint32_t d;
+    asm("{ .reg .u64 p; .reg .u32 lo, hi;\n\t"
+        "mul.wide.u32 p, %1, %2;\n\t"
+        "mov.b64 {lo, hi}, p;\n\t"
+        "mad.lo.u32 %0, lo, %3, hi; }"
+        : "=r"(d) : "r"(x), "r"(1u << (32u - n)), "r"(one));
+    return d;
+}
+static __device__ __forceinline__ uint32_t kp_fma_rotl(uint32_t x, uint32_t n, uint32_t one) {
+    uint32_t d;
+    asm("{ .reg .u64 p; .reg .u32 lo, hi;\n\t"
+        "mul.wide.u32 p, %1, %2;\n\t"
+        "mov.b64 {lo, hi}, p;\n\t"
+        "mad.lo.u32 %0, lo, %3, hi; }"
+        : "=r"(d) : "r"(x), "r"(1u << n), "r"(one));
+    return d;
+}
+#else
+static __device__ __forceinline__ uint32_t kp_fma_one(void) { return 1u; }
+static __device__ __forceinline__ uint32_t kp_fma_add(uint32_t a, uint32_t b, uint32_t one) { return a * one + b; }
+static __device__ __forceinline__ uint32_t kp_fma_shr(uint32_t x, uint32_t n) { return x >> n; }
+static __device__ __forceinline__ uint32_t kp_fma_rotr(uint32_t x, uint32_t n, uint32_t one) { (void)one; return (x >> n) | (x << (32u - n)); }
+static __device__ __forceinline__ uint32_t kp_fma_rotl(uint32_t x, uint32_t n, uint32_t one) { (void)one; return (x << n) | (x >> (32u - n)); }
+#endif
+#endif
+
 #if defined(KRACKPOT_RIPEMD_UNROLL) && KRACKPOT_RIPEMD_UNROLL == 4
 #define KRACKPOT_RM_ROUNDS _Pragma("unroll 4")
 #else
@@ -141,6 +191,42 @@ void ripemd160_sha32(const uint32_t m[8], uint32_t out[5]) {
         Ap = Ep; Ep = Dp; Dp = rotl32(Cp, 10); Cp = Bp; Bp = Tp;
     }
     #elif KRACKPOT_RIPEMD_SCHEDULE == 3
+    #if KRACKPOT_HASH_FMA
+    uint32_t fma_one = kp_fma_one();
+    #pragma unroll
+    for (int j = 0; j < 80; j++) {
+        uint32_t wl = rm_var_word(RL[j], x0, x1, x2, x3, x4, x5, x6, x7);
+        uint32_t wr = rm_var_word(RR[j], x0, x1, x2, x3, x4, x5, x6, x7);
+        uint32_t kl = rm_const_k(KL[j / 16], RL[j]);
+        uint32_t kr = rm_const_k(KR[j / 16], RR[j]);
+        uint32_t fl = rmF(j, B, C, D);
+        uint32_t fr = rmF(79 - j, Bp, Cp, Dp);
+        #if KRACKPOT_HASH_FMA == 2 || KRACKPOT_HASH_FMA == 4
+        uint32_t sl = (RL[j] < 8u) ? kp_fma_add(wl, fl, fma_one) : fl;
+        uint32_t akl = (kl != 0u) ? kp_fma_add(A, kl, fma_one) : A;
+        uint32_t sum_l = kp_fma_add(akl, sl, fma_one);
+        uint32_t sr = (RR[j] < 8u) ? kp_fma_add(wr, fr, fma_one) : fr;
+        uint32_t akr = (kr != 0u) ? kp_fma_add(Ap, kr, fma_one) : Ap;
+        uint32_t sum_r = kp_fma_add(akr, sr, fma_one);
+        #else
+        uint32_t sum_l = (RL[j] < 8u && kl != 0u)
+            ? kp_fma_add(A + wl + fl, kl, fma_one)
+            : ((A + kl) + (wl + fl));
+        uint32_t sum_r = (RR[j] < 8u && kr != 0u)
+            ? kp_fma_add(Ap + wr + fr, kr, fma_one)
+            : ((Ap + kr) + (wr + fr));
+        #endif
+        uint32_t T = kp_fma_add(rotl32(sum_l, SL[j]), E, fma_one);
+        uint32_t Tp = kp_fma_add(rotl32(sum_r, SR[j]), Ep, fma_one);
+        #if KRACKPOT_HASH_FMA >= 3
+        A = E; E = D; D = kp_fma_rotl(C, 10u, fma_one); C = B; B = T;
+        Ap = Ep; Ep = Dp; Dp = rotl32(Cp, 10); Cp = Bp; Bp = Tp;
+        #else
+        A = E; E = D; D = rotl32(C, 10); C = B; B = T;
+        Ap = Ep; Ep = Dp; Dp = rotl32(Cp, 10); Cp = Bp; Bp = Tp;
+        #endif
+    }
+    #else
     #pragma unroll
     for (int j = 0; j < 80; j++) {
         uint32_t wl = rm_var_word(RL[j], x0, x1, x2, x3, x4, x5, x6, x7);
@@ -156,6 +242,7 @@ void ripemd160_sha32(const uint32_t m[8], uint32_t out[5]) {
         A = E; E = D; D = rotl32(C, 10); C = B; B = T;
         Ap = Ep; Ep = Dp; Dp = rotl32(Cp, 10); Cp = Bp; Bp = Tp;
     }
+    #endif
     #else /* KRACKPOT_RIPEMD_SCHEDULE == 4: sequential lanes for lower register pressure */
     #pragma unroll
     for (int j = 0; j < 80; j++) {
