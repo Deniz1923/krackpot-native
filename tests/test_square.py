@@ -57,6 +57,39 @@ extern "C" void test_inverse(const uint32_t *input,uint32_t *out) {
             if not a:continue
             output=(ctypes.c_uint32*8)();lib.test_inverse(limbs(a),output)
             assert integer(output)==pow(a,-1,P),('inverse with specialized squares',hex(a))
-        print(f'{len(values):,} raw/field/in-place squares and inverse checks match independent Python integers')
+
+        # Also test safegcd inverse and lazy-mod paths compiled directly from uint256_device.h.
+        sg_src=folder/'safegcd.cpp'
+        sg_src.write_text('''
+#define __device__
+#define __forceinline__ inline
+#define KRACKPOT_SPECIALIZED_SQUARE 1
+#define KRACKPOT_REDUCE_FUSED 1
+#define KRACKPOT_REDUCE_COMPACT 1
+#define KRACKPOT_LAZY_MOD 1
+#define KRACKPOT_INV_SAFEGCD 1
+#include "uint256_device.h"
+#include <cstring>
+extern "C" void test_safegcd(const uint32_t *input,uint32_t *out) {
+    uint256_t a,r;std::memcpy(&a,input,32);fp_inv(&a,&r);std::memcpy(out,&r,32);
+}
+extern "C" void test_lazy_sqr(const uint32_t *input,uint32_t *out) {
+    uint256_t a,r;std::memcpy(&a,input,32);fp_sqr_lazy(&a,&r);std::memcpy(out,&r,32);
+}
+''')
+        sg_lib_path=folder/'safegcd.so'
+        subprocess.run(['c++','-O3','-std=c++17','-shared','-fPIC','-I'+str(ROOT/'include'),str(sg_src),'-o',str(sg_lib_path)],check=True)
+        sg_lib=ctypes.CDLL(str(sg_lib_path))
+        sg_lib.test_safegcd.argtypes=[pointer]*2;sg_lib.test_safegcd.restype=None
+        sg_lib.test_lazy_sqr.argtypes=[pointer]*2;sg_lib.test_lazy_sqr.restype=None
+        for value in values[:1500]:
+            output=(ctypes.c_uint32*8)()
+            sg_lib.test_safegcd(limbs(value),output)
+            want=pow(value%P,-1,P) if value%P else 0
+            assert integer(output)==want,('safegcd inverse',hex(value),hex(integer(output)),hex(want))
+            sg_lib.test_lazy_sqr(limbs(value),output)
+            got_sq=integer(output)
+            assert got_sq<(1<<256) and (got_sq%P)==pow(value,2,P),('lazy sqr',hex(value))
+        print(f'{len(values):,} raw/field/in-place squares, safegcd, and lazy-mod checks match independent Python integers')
 
 if __name__=='__main__':main()

@@ -358,4 +358,20 @@ class SuiteTests(unittest.TestCase):
             self.assertEqual({k for k,v in c['flags'].items() if v!=base[k]},{expected_knobs[c['name']]})
             self.assertEqual(c['build_tag'],'kernel-opt-'+c['name'])
 
+    def test_int32_opt_batch_isolates_one_knob_on_promoted_baseline(self):
+        configs=module().candidates('int32-opt');base=configs[0]['flags']
+        expected_knobs={'safegcd':'KRACKPOT_INV_SAFEGCD',
+                        'reduce-ptx':'KRACKPOT_REDUCE_PTX',
+                        'lazy-mod':'KRACKPOT_LAZY_MOD'}
+        self.assertEqual([c['name'] for c in configs],['baseline']+list(expected_knobs))
+        self.assertEqual(base['KRACKPOT_SQUARE_PTX'],'3')
+        self.assertEqual(base['KRACKPOT_ADD_PTX'],'ON')
+        self.assertEqual(base['KRACKPOT_REDUCE_COMPACT'],'ON')
+        self.assertEqual(base['KRACKPOT_INV_SAFEGCD'],'OFF')
+        self.assertEqual(base['KRACKPOT_REDUCE_PTX'],'OFF')
+        self.assertEqual(base['KRACKPOT_LAZY_MOD'],'OFF')
+        for c in configs[1:]:
+            self.assertEqual({k for k,v in c['flags'].items() if v!=base[k]},{expected_knobs[c['name']]})
+            self.assertEqual(c['build_tag'],'int32-opt-'+c['name'])
+
 if __name__=='__main__':unittest.main()

@@ -566,6 +566,16 @@ static __device__ __forceinline__ void reduce_finish(uint256_t rr, uint64_t e, u
 }
 #endif
 
+#ifndef KRACKPOT_REDUCE_PTX
+#define KRACKPOT_REDUCE_PTX 0
+#endif
+#ifndef KRACKPOT_LAZY_MOD
+#define KRACKPOT_LAZY_MOD 0
+#endif
+#ifndef KRACKPOT_INV_SAFEGCD
+#define KRACKPOT_INV_SAFEGCD 0
+#endif
+
 /* Reduce a 512-bit value modulo p using 2^256 = 2^32 + 977. */
 static __device__ void mod_p(const uint32_t a[16], uint256_t *out) {
 #if KRACKPOT_REDUCE_FUSED
@@ -574,6 +584,87 @@ static __device__ void mod_p(const uint32_t a[16], uint256_t *out) {
      * Its high part e is <= B+977. A second fold adds e*c (<2^65).
      * The next carry is at most one. If folding it overflows again,
      * the wrapped value is <c; one final fold then cannot overflow. */
+#if defined(__CUDA_ARCH__) && KRACKPOT_REDUCE_COMPACT && KRACKPOT_REDUCE_PTX && !KRACKPOT_REDUCE_SCHEDULE
+    uint256_t rr;
+    uint32_t e0, e1;
+    asm("{ .reg .u32 t<8>, c0, r0, r1;\n\t"
+        "mad.lo.cc.u32  t0, %18, 977, %10;\n\t"
+        "madc.lo.cc.u32 t1, %19, 977, %11;\n\t"
+        "madc.lo.cc.u32 t2, %20, 977, %12;\n\t"
+        "madc.lo.cc.u32 t3, %21, 977, %13;\n\t"
+        "madc.lo.cc.u32 t4, %22, 977, %14;\n\t"
+        "madc.lo.cc.u32 t5, %23, 977, %15;\n\t"
+        "madc.lo.cc.u32 t6, %24, 977, %16;\n\t"
+        "madc.lo.cc.u32 t7, %25, 977, %17;\n\t"
+        "addc.u32       c0, 0,   0;\n\t"
+        "mad.hi.cc.u32  t1, %18, 977, t1;\n\t"
+        "madc.hi.cc.u32 t2, %19, 977, t2;\n\t"
+        "madc.hi.cc.u32 t3, %20, 977, t3;\n\t"
+        "madc.hi.cc.u32 t4, %21, 977, t4;\n\t"
+        "madc.hi.cc.u32 t5, %22, 977, t5;\n\t"
+        "madc.hi.cc.u32 t6, %23, 977, t6;\n\t"
+        "madc.hi.cc.u32 t7, %24, 977, t7;\n\t"
+        "madc.hi.u32    r0, %25, 977, c0;\n\t"
+        "add.cc.u32     t1, t1,  %18;\n\t"
+        "addc.cc.u32    t2, t2,  %19;\n\t"
+        "addc.cc.u32    t3, t3,  %20;\n\t"
+        "addc.cc.u32    t4, t4,  %21;\n\t"
+        "addc.cc.u32    t5, t5,  %22;\n\t"
+        "addc.cc.u32    t6, t6,  %23;\n\t"
+        "addc.cc.u32    t7, t7,  %24;\n\t"
+        "addc.cc.u32    r0, r0,  %25;\n\t"
+        "addc.u32       r1, 0,   0;\n\t"
+        "mov.b32 %0, t0; mov.b32 %1, t1; mov.b32 %2, t2; mov.b32 %3, t3;\n\t"
+        "mov.b32 %4, t4; mov.b32 %5, t5; mov.b32 %6, t6; mov.b32 %7, t7;\n\t"
+        "mov.b32 %8, r0; mov.b32 %9, r1; }"
+        : "=r"(rr.limbs[0]), "=r"(rr.limbs[1]), "=r"(rr.limbs[2]), "=r"(rr.limbs[3]),
+          "=r"(rr.limbs[4]), "=r"(rr.limbs[5]), "=r"(rr.limbs[6]), "=r"(rr.limbs[7]),
+          "=r"(e0), "=r"(e1)
+        : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]),
+          "r"(a[4]), "r"(a[5]), "r"(a[6]), "r"(a[7]),
+          "r"(a[8]), "r"(a[9]), "r"(a[10]), "r"(a[11]),
+          "r"(a[12]), "r"(a[13]), "r"(a[14]), "r"(a[15]));
+    asm("{ .reg .u32 f0, f1, f2, t, s<8>, u<8>, c2, c3, use_u;\n\t"
+        ".reg .pred p;\n\t"
+        "mul.lo.u32  f0, %16, 977;\n\t"
+        "mul.hi.u32  t,  %16, 977;\n\t"
+        "mad.lo.u32  f1, %17, 977, t;\n\t"
+        "add.cc.u32  f1, f1,  %16;\n\t"
+        "addc.u32    f2, %17, 0;\n\t"
+        "add.cc.u32  s0, %8,  f0;\n\t"
+        "addc.cc.u32 s1, %9,  f1;\n\t"
+        "addc.cc.u32 s2, %10, f2;\n\t"
+        "addc.cc.u32 s3, %11, 0;\n\t"
+        "addc.cc.u32 s4, %12, 0;\n\t"
+        "addc.cc.u32 s5, %13, 0;\n\t"
+        "addc.cc.u32 s6, %14, 0;\n\t"
+        "addc.cc.u32 s7, %15, 0;\n\t"
+        "addc.u32    c2, 0,   0;\n\t"
+        "add.cc.u32  u0, s0,  977;\n\t"
+        "addc.cc.u32 u1, s1,  1;\n\t"
+        "addc.cc.u32 u2, s2,  0;\n\t"
+        "addc.cc.u32 u3, s3,  0;\n\t"
+        "addc.cc.u32 u4, s4,  0;\n\t"
+        "addc.cc.u32 u5, s5,  0;\n\t"
+        "addc.cc.u32 u6, s6,  0;\n\t"
+        "addc.cc.u32 u7, s7,  0;\n\t"
+        "addc.u32    c3, 0,   0;\n\t"
+        "or.b32      use_u, c2, c3;\n\t"
+        "setp.ne.u32 p, use_u, 0;\n\t"
+        "selp.u32    %0, u0, s0, p;\n\t"
+        "selp.u32    %1, u1, s1, p;\n\t"
+        "selp.u32    %2, u2, s2, p;\n\t"
+        "selp.u32    %3, u3, s3, p;\n\t"
+        "selp.u32    %4, u4, s4, p;\n\t"
+        "selp.u32    %5, u5, s5, p;\n\t"
+        "selp.u32    %6, u6, s6, p;\n\t"
+        "selp.u32    %7, u7, s7, p; }"
+        : "=r"(out->limbs[0]), "=r"(out->limbs[1]), "=r"(out->limbs[2]), "=r"(out->limbs[3]),
+          "=r"(out->limbs[4]), "=r"(out->limbs[5]), "=r"(out->limbs[6]), "=r"(out->limbs[7])
+        : "r"(rr.limbs[0]), "r"(rr.limbs[1]), "r"(rr.limbs[2]), "r"(rr.limbs[3]),
+          "r"(rr.limbs[4]), "r"(rr.limbs[5]), "r"(rr.limbs[6]), "r"(rr.limbs[7]),
+          "r"(e0), "r"(e1));
+#else
     uint256_t rr;
     uint64_t carry = 0;
 #if defined(__CUDA_ARCH__) && KRACKPOT_REDUCE_SCHEDULE == 1
@@ -682,6 +773,7 @@ static __device__ void mod_p(const uint32_t a[16], uint256_t *out) {
         u256_sub_raw(&rr, &p, out, &borrow);
     } else *out = rr;
 #endif
+#endif /* KRACKPOT_REDUCE_PTX */
 #else
     const uint32_t C = 977u;
     uint32_t r[8];
@@ -781,6 +873,184 @@ static __device__ void mod_p(const uint32_t a[16], uint256_t *out) {
 #endif
 }
 
+#if KRACKPOT_LAZY_MOD || KRACKPOT_INV_SAFEGCD
+/* Canonicalize a in [0, 2^256 - 1] to [0, p - 1]. */
+static __device__ __forceinline__ void fp_canon(const uint256_t *a, uint256_t *r) {
+#if defined(__CUDA_ARCH__)
+    asm("{ .reg .u32 u<8>, c;\n\t"
+        ".reg .pred p;\n\t"
+        "add.cc.u32  u0, %8,  977;\n\t"
+        "addc.cc.u32 u1, %9,  1;\n\t"
+        "addc.cc.u32 u2, %10, 0;\n\t"
+        "addc.cc.u32 u3, %11, 0;\n\t"
+        "addc.cc.u32 u4, %12, 0;\n\t"
+        "addc.cc.u32 u5, %13, 0;\n\t"
+        "addc.cc.u32 u6, %14, 0;\n\t"
+        "addc.cc.u32 u7, %15, 0;\n\t"
+        "addc.u32    c,  0,   0;\n\t"
+        "setp.ne.u32 p,  c,   0;\n\t"
+        "selp.u32    %0, u0, %8,  p;\n\t"
+        "selp.u32    %1, u1, %9,  p;\n\t"
+        "selp.u32    %2, u2, %10, p;\n\t"
+        "selp.u32    %3, u3, %11, p;\n\t"
+        "selp.u32    %4, u4, %12, p;\n\t"
+        "selp.u32    %5, u5, %13, p;\n\t"
+        "selp.u32    %6, u6, %14, p;\n\t"
+        "selp.u32    %7, u7, %15, p; }"
+        : "=r"(r->limbs[0]), "=r"(r->limbs[1]), "=r"(r->limbs[2]), "=r"(r->limbs[3]),
+          "=r"(r->limbs[4]), "=r"(r->limbs[5]), "=r"(r->limbs[6]), "=r"(r->limbs[7])
+        : "r"(a->limbs[0]), "r"(a->limbs[1]), "r"(a->limbs[2]), "r"(a->limbs[3]),
+          "r"(a->limbs[4]), "r"(a->limbs[5]), "r"(a->limbs[6]), "r"(a->limbs[7]));
+#else
+    uint256_t p = p256_value();
+    if (u256_geq(a, &p)) {
+        uint32_t borrow;
+        u256_sub_raw(a, &p, r, &borrow);
+    } else {
+        *r = *a;
+    }
+#endif
+}
+#endif
+
+#if KRACKPOT_LAZY_MOD
+/* Reduce a 512-bit value modulo p into [0, 2^256 - 1] (non-canonical).
+ * Proof: after Fold 2, c2 in {0, 1}. If c2 == 1 then s < 2^65, so adding
+ * c2*(2^32 + 977) touches only s0..s2 and can never carry past s2. */
+static __device__ __forceinline__ void mod_p_256(const uint32_t a[16], uint256_t *out) {
+#if defined(__CUDA_ARCH__) && KRACKPOT_REDUCE_PTX
+    uint256_t rr;
+    uint32_t e0, e1;
+    asm("{ .reg .u32 t<8>, c0, r0, r1;\n\t"
+        "mad.lo.cc.u32  t0, %18, 977, %10;\n\t"
+        "madc.lo.cc.u32 t1, %19, 977, %11;\n\t"
+        "madc.lo.cc.u32 t2, %20, 977, %12;\n\t"
+        "madc.lo.cc.u32 t3, %21, 977, %13;\n\t"
+        "madc.lo.cc.u32 t4, %22, 977, %14;\n\t"
+        "madc.lo.cc.u32 t5, %23, 977, %15;\n\t"
+        "madc.lo.cc.u32 t6, %24, 977, %16;\n\t"
+        "madc.lo.cc.u32 t7, %25, 977, %17;\n\t"
+        "addc.u32       c0, 0,   0;\n\t"
+        "mad.hi.cc.u32  t1, %18, 977, t1;\n\t"
+        "madc.hi.cc.u32 t2, %19, 977, t2;\n\t"
+        "madc.hi.cc.u32 t3, %20, 977, t3;\n\t"
+        "madc.hi.cc.u32 t4, %21, 977, t4;\n\t"
+        "madc.hi.cc.u32 t5, %22, 977, t5;\n\t"
+        "madc.hi.cc.u32 t6, %23, 977, t6;\n\t"
+        "madc.hi.cc.u32 t7, %24, 977, t7;\n\t"
+        "madc.hi.u32    r0, %25, 977, c0;\n\t"
+        "add.cc.u32     t1, t1,  %18;\n\t"
+        "addc.cc.u32    t2, t2,  %19;\n\t"
+        "addc.cc.u32    t3, t3,  %20;\n\t"
+        "addc.cc.u32    t4, t4,  %21;\n\t"
+        "addc.cc.u32    t5, t5,  %22;\n\t"
+        "addc.cc.u32    t6, t6,  %23;\n\t"
+        "addc.cc.u32    t7, t7,  %24;\n\t"
+        "addc.cc.u32    r0, r0,  %25;\n\t"
+        "addc.u32       r1, 0,   0;\n\t"
+        "mov.b32 %0, t0; mov.b32 %1, t1; mov.b32 %2, t2; mov.b32 %3, t3;\n\t"
+        "mov.b32 %4, t4; mov.b32 %5, t5; mov.b32 %6, t6; mov.b32 %7, t7;\n\t"
+        "mov.b32 %8, r0; mov.b32 %9, r1; }"
+        : "=r"(rr.limbs[0]), "=r"(rr.limbs[1]), "=r"(rr.limbs[2]), "=r"(rr.limbs[3]),
+          "=r"(rr.limbs[4]), "=r"(rr.limbs[5]), "=r"(rr.limbs[6]), "=r"(rr.limbs[7]),
+          "=r"(e0), "=r"(e1)
+        : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]),
+          "r"(a[4]), "r"(a[5]), "r"(a[6]), "r"(a[7]),
+          "r"(a[8]), "r"(a[9]), "r"(a[10]), "r"(a[11]),
+          "r"(a[12]), "r"(a[13]), "r"(a[14]), "r"(a[15]));
+    asm("{ .reg .u32 f0, f1, f2, t, s<8>, c2, k0;\n\t"
+        "mul.lo.u32  f0, %16, 977;\n\t"
+        "mul.hi.u32  t,  %16, 977;\n\t"
+        "mad.lo.u32  f1, %17, 977, t;\n\t"
+        "add.cc.u32  f1, f1,  %16;\n\t"
+        "addc.u32    f2, %17, 0;\n\t"
+        "add.cc.u32  s0, %8,  f0;\n\t"
+        "addc.cc.u32 s1, %9,  f1;\n\t"
+        "addc.cc.u32 s2, %10, f2;\n\t"
+        "addc.cc.u32 s3, %11, 0;\n\t"
+        "addc.cc.u32 s4, %12, 0;\n\t"
+        "addc.cc.u32 s5, %13, 0;\n\t"
+        "addc.cc.u32 s6, %14, 0;\n\t"
+        "addc.cc.u32 s7, %15, 0;\n\t"
+        "addc.u32    c2, 0,   0;\n\t"
+        "mul.lo.u32  k0, c2,  977;\n\t"
+        "add.cc.u32  s0, s0,  k0;\n\t"
+        "addc.cc.u32 s1, s1,  c2;\n\t"
+        "addc.u32    s2, s2,  0;\n\t"
+        "mov.b32 %0, s0; mov.b32 %1, s1; mov.b32 %2, s2; mov.b32 %3, s3;\n\t"
+        "mov.b32 %4, s4; mov.b32 %5, s5; mov.b32 %6, s6; mov.b32 %7, s7; }"
+        : "=r"(out->limbs[0]), "=r"(out->limbs[1]), "=r"(out->limbs[2]), "=r"(out->limbs[3]),
+          "=r"(out->limbs[4]), "=r"(out->limbs[5]), "=r"(out->limbs[6]), "=r"(out->limbs[7])
+        : "r"(rr.limbs[0]), "r"(rr.limbs[1]), "r"(rr.limbs[2]), "r"(rr.limbs[3]),
+          "r"(rr.limbs[4]), "r"(rr.limbs[5]), "r"(rr.limbs[6]), "r"(rr.limbs[7]),
+          "r"(e0), "r"(e1));
+#else
+    uint256_t rr;
+    uint64_t carry = 0;
+    #pragma unroll
+    for (int i = 0; i < 8; i++) {
+        uint64_t sum = (uint64_t)a[i] + (uint64_t)a[i+8]*977u + carry;
+        if (i) sum += a[i+7];
+        rr.limbs[i] = (uint32_t)sum;
+        carry = sum >> 32;
+    }
+    uint64_t e = (uint64_t)a[15] + carry;
+    uint32_t e0 = (uint32_t)e;
+    uint32_t e1 = (uint32_t)(e >> 32);
+    uint64_t p0 = (uint64_t)e0 * 977u;
+    uint32_t f0 = (uint32_t)p0;
+    uint64_t m1 = (p0 >> 32) + e0 + (uint64_t)e1 * 977u;
+    uint32_t f1 = (uint32_t)m1;
+    uint32_t f2 = (uint32_t)(m1 >> 32) + e1;
+#if defined(__CUDA_ARCH__)
+    asm("{ .reg .u32 s<8>, c2, k0;\n\t"
+        "add.cc.u32  s0, %8,  %16;\n\t"
+        "addc.cc.u32 s1, %9,  %17;\n\t"
+        "addc.cc.u32 s2, %10, %18;\n\t"
+        "addc.cc.u32 s3, %11, 0;\n\t"
+        "addc.cc.u32 s4, %12, 0;\n\t"
+        "addc.cc.u32 s5, %13, 0;\n\t"
+        "addc.cc.u32 s6, %14, 0;\n\t"
+        "addc.cc.u32 s7, %15, 0;\n\t"
+        "addc.u32    c2, 0,   0;\n\t"
+        "mul.lo.u32  k0, c2,  977;\n\t"
+        "add.cc.u32  s0, s0,  k0;\n\t"
+        "addc.cc.u32 s1, s1,  c2;\n\t"
+        "addc.u32    s2, s2,  0;\n\t"
+        "mov.b32 %0, s0; mov.b32 %1, s1; mov.b32 %2, s2; mov.b32 %3, s3;\n\t"
+        "mov.b32 %4, s4; mov.b32 %5, s5; mov.b32 %6, s6; mov.b32 %7, s7; }"
+        : "=r"(out->limbs[0]), "=r"(out->limbs[1]), "=r"(out->limbs[2]), "=r"(out->limbs[3]),
+          "=r"(out->limbs[4]), "=r"(out->limbs[5]), "=r"(out->limbs[6]), "=r"(out->limbs[7])
+        : "r"(rr.limbs[0]), "r"(rr.limbs[1]), "r"(rr.limbs[2]), "r"(rr.limbs[3]),
+          "r"(rr.limbs[4]), "r"(rr.limbs[5]), "r"(rr.limbs[6]), "r"(rr.limbs[7]),
+          "r"(f0), "r"(f1), "r"(f2));
+#else
+    uint64_t c2 = (uint64_t)rr.limbs[0] + f0; out->limbs[0] = (uint32_t)c2; c2 >>= 32;
+    c2 += (uint64_t)rr.limbs[1] + f1; out->limbs[1] = (uint32_t)c2; c2 >>= 32;
+    c2 += (uint64_t)rr.limbs[2] + f2; out->limbs[2] = (uint32_t)c2; c2 >>= 32;
+    for (int i = 3; i < 8; i++) { c2 += rr.limbs[i]; out->limbs[i] = (uint32_t)c2; c2 >>= 32; }
+    if (c2) {
+        uint64_t k = (uint64_t)out->limbs[0] + 977u; out->limbs[0] = (uint32_t)k; k >>= 32;
+        k += (uint64_t)out->limbs[1] + 1u; out->limbs[1] = (uint32_t)k; k >>= 32;
+        out->limbs[2] += (uint32_t)k;
+    }
+#endif
+#endif
+}
+
+static __device__ __forceinline__ void fp_mul_lazy(const uint256_t *a, const uint256_t *b, uint256_t *r) {
+    uint32_t prod[16];
+    u256_mul(a, b, prod);
+    mod_p_256(prod, r);
+}
+
+static __device__ __forceinline__ void fp_sqr_lazy(const uint256_t *a, uint256_t *r) {
+    uint32_t prod[16];
+    u256_square(a, prod);
+    mod_p_256(prod, r);
+}
+#endif
+
 static __device__ void fp_mul(const uint256_t *a, const uint256_t *b, uint256_t *r) {
 #if KRACKPOT_REDUCE_SCHEDULE == 2
     uint256_t low;
@@ -817,9 +1087,210 @@ static __device__ __forceinline__ void fp_sqr(const uint256_t *a, uint256_t *r) 
 }
 #endif
 
+#if KRACKPOT_INV_SAFEGCD
+/*
+ * Variable-time 30-bit Bernstein-Yang safegcd modular inverse modulo
+ * p = 2^256 - 2^32 - 977, using fixed 9 signed 30-bit register limbs and
+ * sparse-p reduction (P = 2^16*2^240 - 4*2^30 - 977: zero p multiplies on
+ * limbs 2..7).
+ */
+typedef struct {
+    int32_t u, v, q, r;
+} safegcd_trans_t;
+
+static __device__ __forceinline__ int32_t safegcd_divsteps30_var(
+    int32_t eta, uint32_t f0, uint32_t g0, safegcd_trans_t *t) {
+    int32_t u = 1, v = 0, q = 0, r = 1;
+    uint32_t f = f0, g = g0;
+    int i = 30;
+    for (;;) {
+        int zeros;
+        if (g == 0u) {
+            zeros = i;
+        } else {
+#if defined(__CUDA_ARCH__)
+            int ctz = __ffs((int)g) - 1;
+#else
+            int ctz = __builtin_ctz(g);
+#endif
+            zeros = ctz < i ? ctz : i;
+        }
+        g >>= zeros;
+        u = (int32_t)((uint32_t)u << zeros);
+        v = (int32_t)((uint32_t)v << zeros);
+        eta -= zeros;
+        i -= zeros;
+        if (i == 0) break;
+        if (eta < 0) {
+            eta = -eta;
+            uint32_t tmp_fg = f; f = g; g = (uint32_t)(-(int32_t)tmp_fg);
+            int32_t tmp_uq = u; u = q; q = -tmp_uq;
+            int32_t tmp_vr = v; v = r; r = -tmp_vr;
+        }
+        int limit = (eta + 1 < i) ? (eta + 1) : i;
+        int shift = limit < 6 ? limit : 6;
+        uint32_t mask = (1u << shift) - 1u;
+        uint32_t finv = (f * (2u - f * f)) & 0x3fu;
+        uint32_t wu = ((uint32_t)(-(int32_t)g) * finv) & mask;
+        int32_t w = (wu > (1u << (shift - 1))) ? (int32_t)(wu - (1u << shift)) : (int32_t)wu;
+        g = g + f * (uint32_t)w;
+        q += u * w;
+        r += v * w;
+    }
+    t->u = u; t->v = v; t->q = q; t->r = r;
+    return eta;
+}
+
+#if defined(__CUDACC__)
+static __device__ __noinline__
+#else
+static __device__
+#endif
+void fp_inv(const uint256_t *a, uint256_t *out) {
+    constexpr int32_t M30 = 0x3fffffff;
+    constexpr uint32_t MODINV30 = 0x2ddacacfu;
+
+    uint256_t in;
+    fp_canon(a, &in);
+    if (u256_is_zero(&in)) {
+        *out = in;
+        return;
+    }
+
+    int32_t d[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+    int32_t e[9] = {1, 0, 0, 0, 0, 0, 0, 0, 0};
+    int32_t f[9] = {
+        0x3ffffc2f, 0x3ffffffb, 0x3fffffff, 0x3fffffff,
+        0x3fffffff, 0x3fffffff, 0x3fffffff, 0x3fffffff, 0x0000ffff
+    };
+    int32_t g[9];
+    g[0] = (int32_t)(in.limbs[0] & (uint32_t)M30);
+    g[1] = (int32_t)(((in.limbs[0] >> 30) | (in.limbs[1] << 2)) & (uint32_t)M30);
+    g[2] = (int32_t)(((in.limbs[1] >> 28) | (in.limbs[2] << 4)) & (uint32_t)M30);
+    g[3] = (int32_t)(((in.limbs[2] >> 26) | (in.limbs[3] << 6)) & (uint32_t)M30);
+    g[4] = (int32_t)(((in.limbs[3] >> 24) | (in.limbs[4] << 8)) & (uint32_t)M30);
+    g[5] = (int32_t)(((in.limbs[4] >> 22) | (in.limbs[5] << 10)) & (uint32_t)M30);
+    g[6] = (int32_t)(((in.limbs[5] >> 20) | (in.limbs[6] << 12)) & (uint32_t)M30);
+    g[7] = (int32_t)(((in.limbs[6] >> 18) | (in.limbs[7] << 14)) & (uint32_t)M30);
+    g[8] = (int32_t)(in.limbs[7] >> 16);
+
+    int32_t eta = -1;
+    for (;;) {
+        safegcd_trans_t t;
+        eta = safegcd_divsteps30_var(eta, (uint32_t)f[0], (uint32_t)g[0], &t);
+        int64_t u = t.u, v = t.v, q = t.q, r = t.r;
+
+        /* Update (d, e) mod p with sparse p = 2^16*2^240 - 4*2^30 - 977. */
+        int32_t sd = d[8] >> 31;
+        int32_t se = e[8] >> 31;
+        int64_t md = (int64_t)(t.u & sd) + (int64_t)(t.v & se);
+        int64_t me = (int64_t)(t.q & sd) + (int64_t)(t.r & se);
+        int64_t cd = u * d[0] + v * e[0];
+        int64_t ce = q * d[0] + r * e[0];
+        md -= (int64_t)((MODINV30 * (uint32_t)cd + (uint32_t)md) & (uint32_t)M30);
+        me -= (int64_t)((MODINV30 * (uint32_t)ce + (uint32_t)me) & (uint32_t)M30);
+        cd -= 977 * md;
+        ce -= 977 * me;
+        cd >>= 30;
+        ce >>= 30;
+
+        int32_t nd[9], ne[9];
+        cd += u * d[1] + v * e[1] - 4 * md;
+        ce += q * d[1] + r * e[1] - 4 * me;
+        nd[0] = (int32_t)cd & M30; ne[0] = (int32_t)ce & M30;
+        cd >>= 30; ce >>= 30;
+        #pragma unroll
+        for (int k = 2; k < 8; k++) {
+            cd += u * d[k] + v * e[k];
+            ce += q * d[k] + r * e[k];
+            nd[k - 1] = (int32_t)cd & M30;
+            ne[k - 1] = (int32_t)ce & M30;
+            cd >>= 30; ce >>= 30;
+        }
+        cd += u * d[8] + v * e[8] + (md << 16);
+        ce += q * d[8] + r * e[8] + (me << 16);
+        nd[7] = (int32_t)cd & M30; ne[7] = (int32_t)ce & M30;
+        nd[8] = (int32_t)(cd >> 30); ne[8] = (int32_t)(ce >> 30);
+        #pragma unroll
+        for (int k = 0; k < 9; k++) { d[k] = nd[k]; e[k] = ne[k]; }
+
+        /* Update (f, g) >> 30. */
+        int64_t cf = u * f[0] + v * g[0];
+        int64_t cg = q * f[0] + r * g[0];
+        cf >>= 30; cg >>= 30;
+        int32_t nf[9], ng[9];
+        #pragma unroll
+        for (int k = 1; k < 9; k++) {
+            cf += u * f[k] + v * g[k];
+            cg += q * f[k] + r * g[k];
+            nf[k - 1] = (int32_t)cf & M30;
+            ng[k - 1] = (int32_t)cg & M30;
+            cf >>= 30; cg >>= 30;
+        }
+        nf[8] = (int32_t)cf;
+        ng[8] = (int32_t)cg;
+        #pragma unroll
+        for (int k = 0; k < 9; k++) { f[k] = nf[k]; g[k] = ng[k]; }
+
+        if ((g[0] | g[1] | g[2] | g[3] | g[4] | g[5] | g[6] | g[7] | g[8]) == 0) {
+            break;
+        }
+    }
+
+    /* Normalize d using f[8] sign into canonical [0, p - 1]. */
+    if (f[8] < 0) {
+        #pragma unroll
+        for (int k = 0; k < 9; k++) d[k] = -d[k];
+    }
+    int64_t cc = 0;
+    #pragma unroll
+    for (int k = 0; k < 8; k++) {
+        cc += d[k];
+        d[k] = (int32_t)cc & M30;
+        cc >>= 30;
+    }
+    d[8] += (int32_t)cc;
+
+    #pragma unroll
+    for (int pass = 0; pass < 2; pass++) {
+        if (d[8] < 0) {
+            int64_t c = (int64_t)d[0] + 0x3ffffc2f; d[0] = (int32_t)c & M30; c >>= 30;
+            c += (int64_t)d[1] + 0x3ffffffb; d[1] = (int32_t)c & M30; c >>= 30;
+            #pragma unroll
+            for (int k = 2; k < 8; k++) {
+                c += (int64_t)d[k] + M30; d[k] = (int32_t)c & M30; c >>= 30;
+            }
+            d[8] += 0x0000ffff + (int32_t)c;
+        }
+    }
+
+    uint32_t top_carry = (uint32_t)d[8] >> 16;
+    uint32_t d8_lo = (uint32_t)d[8] & 0xffffu;
+    uint256_t raw;
+    raw.limbs[0] = (uint32_t)d[0] | ((uint32_t)d[1] << 30);
+    raw.limbs[1] = ((uint32_t)d[1] >> 2) | ((uint32_t)d[2] << 28);
+    raw.limbs[2] = ((uint32_t)d[2] >> 4) | ((uint32_t)d[3] << 26);
+    raw.limbs[3] = ((uint32_t)d[3] >> 6) | ((uint32_t)d[4] << 24);
+    raw.limbs[4] = ((uint32_t)d[4] >> 8) | ((uint32_t)d[5] << 22);
+    raw.limbs[5] = ((uint32_t)d[5] >> 10) | ((uint32_t)d[6] << 20);
+    raw.limbs[6] = ((uint32_t)d[6] >> 12) | ((uint32_t)d[7] << 18);
+    raw.limbs[7] = ((uint32_t)d[7] >> 14) | (d8_lo << 16);
+    if (top_carry) {
+        uint256_t cval = {{977u, 1u, 0u, 0u, 0u, 0u, 0u, 0u}};
+        uint32_t ign;
+        u256_add_raw(&raw, &cval, out, &ign);
+    } else {
+        fp_canon(&raw, out);
+    }
+}
+#else
 static __device__ void fp_sqr_n(uint256_t *a, uint32_t n) {
     for (uint32_t i = 0; i < n; i++) {
+#if KRACKPOT_LAZY_MOD
+        fp_sqr_lazy(a, a);
+#else
         fp_sqr(a, a);
+#endif
     }
 }
 
@@ -849,11 +1320,20 @@ void fp_inv(const uint256_t *a, uint256_t *r) {
 
     for (int i = 0; i < 15; i++) {
         fp_sqr_n(&t, N[i]);
+#if KRACKPOT_LAZY_MOD
+        fp_mul_lazy(&t, &v[M[i]], &t);
+#else
         fp_mul(&t, &v[M[i]], &t);
+#endif
         if (ST[i] < sizeof(v) / sizeof(v[0])) v[ST[i]] = t;
     }
+#if KRACKPOT_LAZY_MOD
+    fp_canon(&t, r);
+#else
     *r = t;
+#endif
 }
+#endif /* KRACKPOT_INV_SAFEGCD */
 
 static __device__ __forceinline__ void fp_dbl(const uint256_t *a, uint256_t *r) {
     fp_add(a, a, r);

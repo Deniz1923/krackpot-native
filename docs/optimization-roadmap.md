@@ -18,24 +18,27 @@ fused-reduction, [PTX multiply](multiplication-ptx-experiments-2026-11-15.md),
 promotions remain documented in their dated reports.
 [PTX symmetric squaring results](square-ptx-experiments-2026-11-23.md)
 
-**Latest completed experiment: kernel-side optimization batch (`#7` full-batch
-fast path, `#14` 4-bit windowed init, `#15` table placement & aliasing, and
-register-ABI `hash_match_reg`).** All 6 builds passed `24/24` GPU correctness
-checks (peak `78.50°C`, including expanded mixed full-batch/partial-tail and
-22-bit windowed checks). Despite major static reductions (`const-tables`:
-`206 -> 38 LDG`; `hash-reg-abi`: `-64 B` stack and `-14 LDL / -13 STL`;
-`windowed-init`: `21,040 -> 13,512` SASS, `-35.8%`), no candidate beat
-production (`measured_winners: []`): `restrict-hoist` cleared screening
-(`+2.19%`) but confirmed flat (−0.04% raw, −1.70% clock-normalized, up to
-1,407.41 Mkeys/s), while `const-tables` (−0.22%), `full-batch` (+0.59% raw /
-−1.06% clock-norm), `hash-reg-abi` (−2.30%), and `windowed-init` (−1.17% raw /
-−2.29% clock-norm) did not advance. Production retained unchanged, confirming
-that non-ALU savings remain hidden behind the saturated INT32 math pipeline.
-See the [kernel-opt report](kernel-opt-experiments-2026-11-24.md).
+**Latest completed experiment: dynamic INT32 batch (`#28`: Bernstein-Yang
+`safegcd`, PTX Fold-1, lazy `mod_p_256`).** All 4 builds passed 56,139
+field/curve GPU vectors, 20,808 square/inverse vectors (including `0`, `p`,
+`p+1`, `2^256-1`), 1,284 hash vectors, and expanded native GPU pipeline
+self-tests (peak `78.38°C`). **`safegcd` (`KRACKPOT_INV_SAFEGCD=ON`) is a
+confirmed winner** (`measured_winners: ["safegcd"]`): it won all four 256 Mi
+confirmation pairs (+3.21% raw median, +1.66% to +8.84%; **+5.57%
+clock-normalized median** at 30–60 MHz lower SM clocks than baseline), broke
+the 1.40 Gkeys/s barrier at **`1,448.08 Mkeys/s`**, and passed cross-build
+`baseline -> safegcd -> baseline` shuffled V3 checkpoint resume (checking
+`2,675,275,200` keys vs `2,424,998,464` / `2,415,919,104` for baseline).
+`reduce-ptx` (+0.32% screen) was flat; `lazy-mod` (+4.13% screen, +1.75%
+confirm, peaking at `1,407.49 Mkeys/s`) missed the 4/4 gate on one power-dip
+pair. Production remains unchanged pending explicit promotion approval. See
+the [int32-opt report](int32-opt-experiments-2026-11-24.md).
 
-Previously closed without promotion: PTX geometry & register-cap re-sweep
-(`#9`, `geometry-ptx`; see
-[geometry-ptx report](geometry-ptx-experiments-2026-11-24.md)) and hash-side
+Previously closed without promotion: kernel-side batch (`#7` full-batch fast
+path, `#14` 4-bit windowed init, `#15` table placement & aliasing, register-ABI
+hash; see [kernel-opt report](kernel-opt-experiments-2026-11-24.md)), PTX
+geometry & register-cap re-sweep (`#9`, `geometry-ptx`; see
+[geometry-ptx report](geometry-ptx-experiments-2026-11-24.md)), and hash-side
 batch (`#23` SHA constant folding, `#24` RIPEMD-160 `out[2]` early-exit, `#27`
 `PRMT` pubkey packing; see [hash-opt report](hash-opt-experiments-2026-11-23.md)).
 
@@ -75,6 +78,7 @@ RIPEMD-160 tables (item 22, +9.83% median, see
 | 25 | PTX symmetric column squaring (`fp_sqr`) | Completed [`square-ptx` batch](square-ptx-experiments-2026-11-23.md): `square-inline` (`KRACKPOT_SQUARE_PTX=3`) cut 937 `IMAD`, 528 `IADD3`, 16 stack bytes, and 1,136 SASS instructions (`22,176 -> 21,040`), passed 20,808 square/inverse + 56,139 field/curve GPU vectors and cross-build checkpoint resume, and won all four confirmation pairs (+3.03% median, +1.56% to +7.81%, up to 1,300.11 Mkeys/s). Promoted into `build-reg96` and `production-sm89`. |
 | 26 | PTX carry-chain field add/sub and final reduction folds | Completed [`field-ptx` batch](field-ptx-experiments-2026-11-23.md): `both` (`KRACKPOT_ADD_PTX=ON` + `KRACKPOT_REDUCE_COMPACT=ON`) cut static SASS 34.3% (`33,744 -> 22,176`) and branches 96.8% (`1,203 -> 39`), passed 56,139 GPU field/curve/add/sub/neg vectors and cross-build checkpoint resume, and won all four confirmation pairs (+10.82% median, +7.93% to +13.46%, up to 1,248.37 Mkeys/s). Promoted into `build-reg96` and `production-sm89`. |
 | 27 | `PRMT` (`__byte_perm`) compressed-pubkey packing | Completed in [`hash-opt` batch](hash-opt-experiments-2026-11-23.md): passed correctness, cut 14 `SHF` for 8 `PRMT`, but lost both screening pairs (−1.69% median: −0.79%, −2.60%). Production retained. |
+| 28 | Bernstein-Yang `safegcd` field inverse, PTX Fold-1, and lazy `mod_p_256` | Completed in [`int32-opt` batch](int32-opt-experiments-2026-11-24.md): **`safegcd` (`KRACKPOT_INV_SAFEGCD=ON`) confirmed winner** (4/4 pairs, +3.21% raw / **+5.57% clock-normalized**, up to **`1,448.08 Mkeys/s`**, passed 56,139 field + 20,808 inverse GPU vectors and cross-build shuffled V3 checkpoint resume). `reduce-ptx` (+0.32%) was flat; `lazy-mod` (+4.13% screen, +1.75% confirm, up to `1,407.49 Mkeys/s`) missed 4/4 on one power-dip pair. Ready for promotion approval; follow-up: `safegcd + lazy-mod + H64/H32`. |
 
 ## Measurements already completed
 

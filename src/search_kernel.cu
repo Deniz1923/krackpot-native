@@ -322,13 +322,19 @@ static __global__ void search_kernel(const uint256_t * KP_RESTRICT base_x,
     uint256_t A[KG_ENTRIES];
     uint32_t c = BATCH_HALF;
 
+#if KRACKPOT_LAZY_MOD
+#define KP_FP_MUL_LAZY fp_mul_lazy
+#else
+#define KP_FP_MUL_LAZY fp_mul
+#endif
+
     for (; c - BATCH_HALF < S; c += BATCH_KEYS) {
         uint256_t dx;
 #if KRACKPOT_TABLE_PLACEMENT == 2
         fp_sub(&c_kg_x[0], &px, &A[0]);
         for (int i = 1; i < KG_ENTRIES; i++) {
             fp_sub(&c_kg_x[i], &px, &dx);
-            fp_mul(&A[i - 1], &dx, &A[i]);
+            KP_FP_MUL_LAZY(&A[i - 1], &dx, &A[i]);
         }
 #elif KRACKPOT_TABLE_PLACEMENT == 1
         {
@@ -338,13 +344,13 @@ static __global__ void search_kernel(const uint256_t * KP_RESTRICT base_x,
         for (int i = 1; i < KG_ENTRIES; i++) {
             uint256_t ki = load_u256_ldg(&kg_table_x[i]);
             fp_sub(&ki, &px, &dx);
-            fp_mul(&A[i - 1], &dx, &A[i]);
+            KP_FP_MUL_LAZY(&A[i - 1], &dx, &A[i]);
         }
 #else
         fp_sub(&kg_table_x[0], &px, &A[0]);
         for (int i = 1; i < KG_ENTRIES; i++) {
             fp_sub(&kg_table_x[i], &px, &dx);
-            fp_mul(&A[i - 1], &dx, &A[i]);
+            KP_FP_MUL_LAZY(&A[i - 1], &dx, &A[i]);
         }
 #endif
 
@@ -352,7 +358,7 @@ static __global__ void search_kernel(const uint256_t * KP_RESTRICT base_x,
         fp_inv(&A[KG_ENTRIES - 1], &u);
         for (int i = KG_ENTRIES - 1; i > 0; i--) {
             uint256_t inv_i;
-            fp_mul(&u, &A[i - 1], &inv_i);
+            KP_FP_MUL_LAZY(&u, &A[i - 1], &inv_i);
 #if KRACKPOT_TABLE_PLACEMENT == 2
             fp_sub(&c_kg_x[i], &px, &dx);
 #elif KRACKPOT_TABLE_PLACEMENT == 1
@@ -361,7 +367,7 @@ static __global__ void search_kernel(const uint256_t * KP_RESTRICT base_x,
 #else
             fp_sub(&kg_table_x[i], &px, &dx);
 #endif
-            fp_mul(&u, &dx, &u);
+            KP_FP_MUL_LAZY(&u, &dx, &u);
             A[i] = inv_i;
         }
         A[0] = u;
@@ -396,7 +402,7 @@ static __global__ void search_kernel(const uint256_t * KP_RESTRICT base_x,
                         fp_sub(&neg_gy, &py, &num);
                         offset = c - 1u - (uint32_t)i;
                     }
-                    fp_mul(&num, inv, &lam);
+                    KP_FP_MUL_LAZY(&num, inv, &lam);
                     affine_add_with_lambda(&px, &py, gx, &lam, &x3, &y3);
                     check_point(t, offset, &x3, &y3, tpkh_ptr,
                                 found_count, results);
@@ -485,7 +491,7 @@ static __global__ void search_kernel(const uint256_t * KP_RESTRICT base_x,
 
                 if (offset < S) {
                     uint256_t lam, x3, y3;
-                    fp_mul(&num, inv, &lam);
+                    KP_FP_MUL_LAZY(&num, inv, &lam);
                     #if KRACKPOT_POINT_SHARED
                     affine_add_with_sum(&px, &py, &sum_x, &lam, &x3, &y3);
                     #else
@@ -516,7 +522,7 @@ static __global__ void search_kernel(const uint256_t * KP_RESTRICT base_x,
 #endif
         uint256_t ls, xs, ys, sum_x;
         fp_sub(gs_y, &py, &ls);
-        fp_mul(&ls, &A[KG_ENTRIES - 1], &ls);
+        KP_FP_MUL_LAZY(&ls, &A[KG_ENTRIES - 1], &ls);
         fp_add(&px, gs_x, &sum_x);
         fp_sqr(&ls, &xs);
         fp_sub(&xs, &sum_x, &xs);
