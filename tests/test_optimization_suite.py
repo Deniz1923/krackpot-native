@@ -374,4 +374,16 @@ class SuiteTests(unittest.TestCase):
             self.assertEqual({k for k,v in c['flags'].items() if v!=base[k]},{expected_knobs[c['name']]})
             self.assertEqual(c['build_tag'],'int32-opt-'+c['name'])
 
+    def test_safegcd_opt_batch_uses_promoted_safegcd_baseline(self):
+        configs=module().candidates('safegcd-opt');base=configs[0]['flags']
+        self.assertEqual([c['name'] for c in configs],['baseline','lazy-mod','half64','half64-g8','half32-g8'])
+        self.assertEqual(base['KRACKPOT_INV_SAFEGCD'],'ON')
+        self.assertEqual(base['KRACKPOT_LAZY_MOD'],'OFF')
+        self.assertEqual(base['KRACKPOT_BATCH_HALF'],'128')
+        self.assertEqual(base['KRACKPOT_BATCHES_PER_THREAD'],'4')
+        self.assertEqual({k for k,v in configs[1]['flags'].items() if v!=base[k]},{'KRACKPOT_LAZY_MOD'})
+        self.assertEqual({k for k,v in configs[2]['flags'].items() if v!=base[k]},{'KRACKPOT_BATCH_HALF'})
+        self.assertEqual({k for k,v in configs[3]['flags'].items() if v!=base[k]},{'KRACKPOT_BATCH_HALF','KRACKPOT_BATCHES_PER_THREAD'})
+        self.assertEqual({k for k,v in configs[4]['flags'].items() if v!=base[k]},{'KRACKPOT_BATCH_HALF','KRACKPOT_BATCHES_PER_THREAD'})
+
 if __name__=='__main__':unittest.main()

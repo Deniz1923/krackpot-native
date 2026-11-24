@@ -51,6 +51,17 @@ def source_fingerprint(root):
     return h.hexdigest()
 
 def candidates(batch='original'):
+    if batch=='safegcd-opt':
+        baseline=DEFAULTS|dict(KRACKPOT_HASH_NOINLINE='ON',KRACKPOT_REDUCE_FUSED='ON',
+                               KRACKPOT_MUL_PTX='3',KRACKPOT_SQUARE_PTX='3',
+                               KRACKPOT_RIPEMD_SCHEDULE='3',KRACKPOT_ADD_PTX='ON',
+                               KRACKPOT_REDUCE_COMPACT='ON',KRACKPOT_INV_SAFEGCD='ON')
+        variants=[('baseline',{}),
+                  ('lazy-mod',dict(KRACKPOT_LAZY_MOD='ON')),
+                  ('half64',dict(KRACKPOT_BATCH_HALF='64')),
+                  ('half64-g8',dict(KRACKPOT_BATCH_HALF='64',KRACKPOT_BATCHES_PER_THREAD='8')),
+                  ('half32-g8',dict(KRACKPOT_BATCH_HALF='32',KRACKPOT_BATCHES_PER_THREAD='8'))]
+        return [dict(name=n,build_tag='safegcd-opt-'+n,flags=baseline|f) for n,f in variants]
     if batch=='int32-opt':
         baseline=DEFAULTS|dict(KRACKPOT_HASH_NOINLINE='ON',KRACKPOT_REDUCE_FUSED='ON',
                                KRACKPOT_MUL_PTX='3',KRACKPOT_SQUARE_PTX='3',
@@ -303,7 +314,7 @@ def prepare(batch='original',prepared_path=None):
                     pow(a,2,P).to_bytes(32,'little')+inverse.to_bytes(32,'little'))
     from test_field import vectors as field_vectors
     field_path=prepared_path.parent/'field-vectors.bin'
-    field_count=field_vectors(field_path,random_pairs=50000 if batch in ('mul-ptx','reduction','field-ptx','square-ptx','int32-opt') else 12000)
+    field_count=field_vectors(field_path,random_pairs=50000 if batch in ('mul-ptx','reduction','field-ptx','square-ptx','int32-opt','safegcd-opt') else 12000)
     if source_fingerprint(ROOT)!=stamp:raise ValueError('source changed during preparation; repeat --prepare')
     data=dict(version=1,batch=batch,prepared_utc=now(),source_sha256=stamp,configurations=configs,
               vectors={n:dict(path=str(p),sha256=file_hash(p),count=c) for n,p,c in
@@ -440,7 +451,7 @@ def main():
     modes=parser.add_mutually_exclusive_group(required=True)
     modes.add_argument('--plan',action='store_true');modes.add_argument('--prepare',action='store_true')
     modes.add_argument('--run',action='store_true');modes.add_argument('--resume',type=Path)
-    parser.add_argument('--batch',choices=('original','arithmetic','geometry','boundaries','mul-ptx','hash-scheduling','point-pairs','reduction','inversion','split-kernels','ripemd-const','field-ptx','square-ptx','hash-opt','ripemd-early','geometry-ptx','kernel-opt','int32-opt'),default='original')
+    parser.add_argument('--batch',choices=('original','arithmetic','geometry','boundaries','mul-ptx','hash-scheduling','point-pairs','reduction','inversion','split-kernels','ripemd-const','field-ptx','square-ptx','hash-opt','ripemd-early','geometry-ptx','kernel-opt','int32-opt','safegcd-opt'),default='original')
     parser.add_argument('--allow-gpu',action='store_true');args=parser.parse_args()
     prepared_path=PREPARED if args.batch=='original' else ROOT/f'runs/{args.batch}-suite/prepared.json'
     if args.plan:

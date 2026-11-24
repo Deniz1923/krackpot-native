@@ -20,21 +20,22 @@ fused-reduction, [PTX multiply](multiplication-ptx-experiments-2026-11-15.md),
 [`safegcd` / `int32-opt`](int32-opt-experiments-2026-11-24.md) promotions remain
 documented in their dated reports.
 
-**Latest completed experiment: dynamic INT32 batch (`#28`: Bernstein-Yang
-`safegcd`, PTX Fold-1, lazy `mod_p_256`).** All 4 builds passed 56,139
-field/curve GPU vectors, 20,808 square/inverse vectors (including `0`, `p`,
-`p+1`, `2^256-1`), 1,284 hash vectors, and expanded native GPU pipeline
-self-tests (peak `78.38°C`). **`safegcd` (`KRACKPOT_INV_SAFEGCD=ON`) is a
-confirmed winner** (`measured_winners: ["safegcd"]`): it won all four 256 Mi
-confirmation pairs (+3.21% raw median, +1.66% to +8.84%; **+5.57%
-clock-normalized median** at 30–60 MHz lower SM clocks than baseline), broke
-the 1.40 Gkeys/s barrier at **`1,448.08 Mkeys/s`**, and passed cross-build
-`baseline -> safegcd -> baseline` shuffled V3 checkpoint resume (checking
-`2,675,275,200` keys vs `2,424,998,464` / `2,415,919,104` for baseline).
-`reduce-ptx` (+0.32% screen) was flat; `lazy-mod` (+4.13% screen, +1.75%
-confirm, peaking at `1,407.49 Mkeys/s`) missed the 4/4 gate on one power-dip
-pair. `safegcd` was promoted into `build-reg96` and `production-sm89`. See
-the [int32-opt report](int32-opt-experiments-2026-11-24.md).
+**Latest completed experiment: `safegcd-opt` follow-up batch (`lazy-mod` and
+smaller `BATCH_HALF=64/32` on top of promoted `safegcd`).** All 5 builds passed
+`20/20` GPU correctness checks (`56,139` field/curve + `20,808` inverse +
+`1,284` hash + pipeline, peak `79.75°C`) with `measured_winners: []`. Promoted
+`safegcd` (`H128/G4`) reached up to **`1,462.05 Mkeys/s`** (`1,980 MHz`),
+`half64` (`2,368 B` stack) won 4/4 raw confirmation pairs at `+1.54%` raw /
+`+0.77%` clock-normalized (below the `> 2%` gate), `half64-g8` (−1.66% raw /
+−3.80% clock-norm) and `half32-g8` (−1.98% raw / −6.38% clock-norm) lost
+confirmation, and `lazy-mod` screened −1.33% raw / +0.38% clock-norm. Promoted
+`safegcd` (`H128/G4`, `cap96`, `block64`) is retained unchanged. See the
+[safegcd-opt report](safegcd-opt-experiments-2026-11-24.md).
+
+Previously promoted: dynamic INT32 batch (`#28`: Bernstein-Yang `safegcd`,
+`KRACKPOT_INV_SAFEGCD=ON`, +3.21% raw / +5.57% clock-normalized median, up to
+1,448.08–1,462.05 Mkeys/s; see
+[int32-opt report](int32-opt-experiments-2026-11-24.md)).
 
 Previously closed without promotion: kernel-side batch (`#7` full-batch fast
 path, `#14` 4-bit windowed init, `#15` table placement & aliasing, register-ABI
