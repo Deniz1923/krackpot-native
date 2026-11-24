@@ -20,7 +20,8 @@
         "KRACKPOT_ADD_PTX": "ON",
         "KRACKPOT_REDUCE_FUSED": "ON",
         "KRACKPOT_REDUCE_COMPACT": "ON",
-        "KRACKPOT_RIPEMD_SCHEDULE": "3"
+        "KRACKPOT_RIPEMD_SCHEDULE": "3",
+        "KRACKPOT_INV_SAFEGCD": "ON"
       }
     }
   ]

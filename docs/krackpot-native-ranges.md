@@ -142,9 +142,20 @@ Following that, PTX symmetric column squaring (`KRACKPOT_SQUARE_PTX=3`) cut 937
 build (median paired gain 3.03%, pairs +1.56% to +7.81%, reaching up to
 1,300.11 Mkeys/s in short bursts), passed 20,808 square/inverse + 56,139
 field/curve GPU vectors and cross-build shuffled checkpoint continuation, and
-was promoted into `build-reg96` and the `production-sm89` preset. The launcher
-now uses the exact GPU-tested winner, with its existing checkpoint path. See
+was promoted into `build-reg96` and the `production-sm89` preset. See
 [PTX symmetric squaring results and promotion](square-ptx-experiments-2026-11-23.md).
+
+On 2026-11-24, 30-bit signed-limb Bernstein-Yang `safegcd` field inversion
+(`KRACKPOT_INV_SAFEGCD=ON`) replaced the 270-op Fermat addition chain with a
+`__noinline__` sparse-`p` `divsteps30_var` inverse, lowering `search_kernel`
+stack by 32 bytes (`4,448 -> 4,416 B`), winning all four 256 Mi confirmation
+pairs against the `square-ptx` build (+3.21% raw median, +1.66% to +8.84%;
+**+5.57% clock-normalized median** at 30–60 MHz lower SM clocks, reaching up to
+**1,448.08 Mkeys/s**), passing 56,139 field/curve + 20,808 inverse + 1,284 hash
+GPU vectors and cross-build shuffled V3 checkpoint continuation, and was
+promoted into `build-reg96` and the `production-sm89` preset. The launcher now
+uses the exact GPU-tested winner, with its existing checkpoint path. See
+[`int32-opt` results and promotion](int32-opt-experiments-2026-11-24.md).
 
 The legacy register-comparison script below now records complete CMake configurations because the standard/optimized builds also differ in kernel geometry. It does not monitor temperatures during each run. For temperature-controlled experiments, use `python3 tools/tune_kernel.py --build-only`, then explicitly `python3 tools/tune_kernel.py --allow-gpu`; see the [tuning audit](optimization-audit-2026-11-03.md). The tuning harness uses short bursts, cooldowns, a device-derived cutoff and telemetry-failure termination.
 

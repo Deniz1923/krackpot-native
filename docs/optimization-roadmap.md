@@ -1,22 +1,24 @@
 # Optimization roadmap
 
-The current launcher build uses SM89, a 96-register cap (21,040 static SASS
-instructions), 64 threads per block, an inversion batch half-size of 128, and
-four batches per thread. It combines a separate device hash function, fused +
-compact PTX modular reduction (`KRACKPOT_REDUCE_FUSED=ON`,
+The current launcher build uses SM89, a 96-register cap (21,176 static SASS
+instructions, 4,416 B stack), 64 threads per block, an inversion batch half-size
+of 128, and four batches per thread. It combines a separate device hash
+function, fused + compact PTX modular reduction (`KRACKPOT_REDUCE_FUSED=ON`,
 `KRACKPOT_REDUCE_COMPACT=ON`), PTX column multiplication (`KRACKPOT_MUL_PTX=3`),
 PTX symmetric column squaring (`KRACKPOT_SQUARE_PTX=3`), PTX carry-chain field
-add/sub (`KRACKPOT_ADD_PTX=ON`), and `constexpr` interleaved RIPEMD-160 tables
-(`KRACKPOT_RIPEMD_SCHEDULE=3`). The PTX symmetric-squaring promotion won all
-four confirmation pairs with a 3.03% median gain over the `field-ptx` build and
-reached 1.26–1.30 billion keys/s in short synthetic trials. The production
-preset and rebuild instructions are in the
+add/sub (`KRACKPOT_ADD_PTX=ON`), `constexpr` interleaved RIPEMD-160 tables
+(`KRACKPOT_RIPEMD_SCHEDULE=3`), and 30-bit Bernstein-Yang `safegcd` field
+inversion (`KRACKPOT_INV_SAFEGCD=ON`). The `safegcd` promotion won all four
+256 Mi confirmation pairs (+3.21% raw / +5.57% clock-normalized median) over the
+`square-ptx` build and broke 1.40 Gkeys/s at up to 1,448.08 Mkeys/s in short
+synthetic trials. The production preset and rebuild instructions are in the
 [range and tuning guide](krackpot-native-ranges.md). The earlier separate-hash,
 fused-reduction, [PTX multiply](multiplication-ptx-experiments-2026-11-15.md),
-[`constexpr` RIPEMD-160](ripemd-const-experiments-2026-11-23.md), and
-[PTX field add/sub + compact reduction](field-ptx-experiments-2026-11-23.md)
-promotions remain documented in their dated reports.
-[PTX symmetric squaring results](square-ptx-experiments-2026-11-23.md)
+[`constexpr` RIPEMD-160](ripemd-const-experiments-2026-11-23.md),
+[PTX field add/sub + compact reduction](field-ptx-experiments-2026-11-23.md),
+[PTX symmetric squaring](square-ptx-experiments-2026-11-23.md), and
+[`safegcd` / `int32-opt`](int32-opt-experiments-2026-11-24.md) promotions remain
+documented in their dated reports.
 
 **Latest completed experiment: dynamic INT32 batch (`#28`: Bernstein-Yang
 `safegcd`, PTX Fold-1, lazy `mod_p_256`).** All 4 builds passed 56,139
@@ -31,7 +33,7 @@ the 1.40 Gkeys/s barrier at **`1,448.08 Mkeys/s`**, and passed cross-build
 `2,675,275,200` keys vs `2,424,998,464` / `2,415,919,104` for baseline).
 `reduce-ptx` (+0.32% screen) was flat; `lazy-mod` (+4.13% screen, +1.75%
 confirm, peaking at `1,407.49 Mkeys/s`) missed the 4/4 gate on one power-dip
-pair. Production remains unchanged pending explicit promotion approval. See
+pair. `safegcd` was promoted into `build-reg96` and `production-sm89`. See
 the [int32-opt report](int32-opt-experiments-2026-11-24.md).
 
 Previously closed without promotion: kernel-side batch (`#7` full-batch fast
@@ -78,7 +80,7 @@ RIPEMD-160 tables (item 22, +9.83% median, see
 | 25 | PTX symmetric column squaring (`fp_sqr`) | Completed [`square-ptx` batch](square-ptx-experiments-2026-11-23.md): `square-inline` (`KRACKPOT_SQUARE_PTX=3`) cut 937 `IMAD`, 528 `IADD3`, 16 stack bytes, and 1,136 SASS instructions (`22,176 -> 21,040`), passed 20,808 square/inverse + 56,139 field/curve GPU vectors and cross-build checkpoint resume, and won all four confirmation pairs (+3.03% median, +1.56% to +7.81%, up to 1,300.11 Mkeys/s). Promoted into `build-reg96` and `production-sm89`. |
 | 26 | PTX carry-chain field add/sub and final reduction folds | Completed [`field-ptx` batch](field-ptx-experiments-2026-11-23.md): `both` (`KRACKPOT_ADD_PTX=ON` + `KRACKPOT_REDUCE_COMPACT=ON`) cut static SASS 34.3% (`33,744 -> 22,176`) and branches 96.8% (`1,203 -> 39`), passed 56,139 GPU field/curve/add/sub/neg vectors and cross-build checkpoint resume, and won all four confirmation pairs (+10.82% median, +7.93% to +13.46%, up to 1,248.37 Mkeys/s). Promoted into `build-reg96` and `production-sm89`. |
 | 27 | `PRMT` (`__byte_perm`) compressed-pubkey packing | Completed in [`hash-opt` batch](hash-opt-experiments-2026-11-23.md): passed correctness, cut 14 `SHF` for 8 `PRMT`, but lost both screening pairs (−1.69% median: −0.79%, −2.60%). Production retained. |
-| 28 | Bernstein-Yang `safegcd` field inverse, PTX Fold-1, and lazy `mod_p_256` | Completed in [`int32-opt` batch](int32-opt-experiments-2026-11-24.md): **`safegcd` (`KRACKPOT_INV_SAFEGCD=ON`) confirmed winner** (4/4 pairs, +3.21% raw / **+5.57% clock-normalized**, up to **`1,448.08 Mkeys/s`**, passed 56,139 field + 20,808 inverse GPU vectors and cross-build shuffled V3 checkpoint resume). `reduce-ptx` (+0.32%) was flat; `lazy-mod` (+4.13% screen, +1.75% confirm, up to `1,407.49 Mkeys/s`) missed 4/4 on one power-dip pair. Ready for promotion approval; follow-up: `safegcd + lazy-mod + H64/H32`. |
+| 28 | Bernstein-Yang `safegcd` field inverse, PTX Fold-1, and lazy `mod_p_256` | Completed in [`int32-opt` batch](int32-opt-experiments-2026-11-24.md): **`safegcd` (`KRACKPOT_INV_SAFEGCD=ON`) promoted** into `build-reg96` and `production-sm89` (4/4 pairs, +3.21% raw / **+5.57% clock-normalized**, up to **`1,448.08 Mkeys/s`**, passed 56,139 field + 20,808 inverse GPU vectors and cross-build shuffled V3 checkpoint resume). `reduce-ptx` (+0.32%) was flat; `lazy-mod` (+4.13% screen, +1.75% confirm, up to `1,407.49 Mkeys/s`) missed 4/4 on one power-dip pair. |
 
 ## Measurements already completed
 

@@ -82,6 +82,22 @@ pipeline self-test.
   - Stage 2 (`baseline`): resumed cleanly at position 1, offset `805,306,368`, checked `2,415,919,104` keys.
 - **Note on `lazy-mod`**: at matched clocks in confirmation (`2,010`/`2,025 MHz`), `lazy-mod` won `+2.77%` (`1,407.49` vs `1,369.53 Mkeys/s`) and `+0.73%` (`1,385.73` vs `1,375.63 Mkeys/s`), losing only pair 4 during a `51.5 W` vs `83.2 W` laptop power dip. Once `safegcd` is promoted, testing `safegcd + lazy-mod` alongside smaller `BATCH_HALF` (`H=64` / `H=32`, now that `fp_inv` is ~10× faster) is a strong follow-up.
 
+## Promotion
+
+After explicit user approval on 2026-11-24:
+- Archived the previous `build-reg96/krackpot_native`
+  (`20d14db203bdbf9bd78ed423826b2aba1bff5f138e41b081d60be09222b19343`) and wrote
+  promotion metadata under `runs/promotions/safegcd-20261124/promotion.json`.
+- Enabled `KRACKPOT_INV_SAFEGCD=ON` in `CMakePresets.json` (`production-sm89`),
+  rebuilt `build-reg96` cleanly with `--fresh`, verified exact SASS disassembly
+  match (`21,176` instructions, hash `ecbab6ebe9db`), and atomically installed
+  the exact frozen GPU-verified binary
+  (`5f3d0e7a0c488201dc5574856960455b77a6f6104d0548511efb9b16358d568f`) into
+  `build-reg96/krackpot_native`.
+- Verified `--selftest-cpu`, `./run-krackpot.sh --dry-run`,
+  `./run-krackpot.sh --plan`, all 20 CPU CTest groups on `build-reg96`, and
+  unchanged checkpoint and calibration SHA-256 digests.
+
 ## Reproduce
 
 ```sh
