@@ -1,0 +1,15 @@
+{
+  "description": "Locally searched Bitcoin Puzzle #71 intervals exported from krackpot-native V3 checkpoint (excluding skipped third-party p71.site intervals, including imported sequential prefix).",
+  "puzzle": 71,
+  "range_start": "400000000000000000",
+  "range_end": "7fffffffffffffffff",
+  "interval_convention": "Sorted, merged, inclusive hexadecimal [start end] endpoints.",
+  "merged_intervals": 8416,
+  "searched_keys": 36321458840192,
+  "coverage_percent_of_puzzle71": 3.076547232998359e-06,
+  "source_checkpoint": "checkpoints/puzzle71-v3-2026-11-25.dat",
+  "source_checkpoint_sha256": "369737700c870da93f805d1184830d12de168c345ce041bc6e2fa826efb20d59",
+  "exclusions_sha256": "e209791c18f53ae7e5f3253043420705be4c344ffb6a6e92c556cfa8f5976b1a",
+  "verified_against": "schedule_count_tested() == 36321458840192 (exact 1:1 key match)",
+  "exported_date": "2026-11-25"
+}

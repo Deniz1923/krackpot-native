@@ -1,69 +1,88 @@
 # Krackpot Native
 
-An offline CUDA searcher for the Bitcoin Puzzle 71 address. It tests compressed public keys derived from the inclusive range `400000000000000000` through `7fffffffffffffffff`. It does not construct, sign, or broadcast a transaction.
+An offline, hand-tuned CUDA solver for Bitcoin Puzzle #71 (`1PWo3JeB9jrGwfHDNpdGK54CRas7fsVzXU`). It tests compressed public keys across the inclusive range `400000000000000000` through `7fffffffffffffffff` ($2^{70}$ keys), reaching **`1.40–1.46 Gkeys/s`** on an RTX 4070 Laptop GPU (SM 8.9, 36 SMs, 90 W TDP). It is strictly offline and does not construct, sign, or broadcast transactions.
+
+## Performance progression (RTX 4070 Laptop GPU, SM 8.9, 90 W TDP)
+
+| Milestone | Key changes | Measured peak (2 s burst) | Dynamic insns / key | Report |
+| --- | --- | ---: | ---: | --- |
+| Separate hash + fused reduction | `KRACKPOT_HASH_NOINLINE`, `KRACKPOT_REDUCE_FUSED`, cap96, `H128/G4` | ~0.88 Gkeys/s | ~5,311 | [Nov 4 results](docs/optimization-results-2026-11-04.md), [arithmetic](docs/arithmetic-experiments.md) |
+| PTX column multiply | `KRACKPOT_MUL_PTX=3` (+16.30% confirmed) | ~1.06 Gkeys/s | ~4,473 | [PTX multiply](docs/multiplication-ptx-experiments-2026-11-15.md) |
+| `constexpr` RIPEMD-160 | `KRACKPOT_RIPEMD_SCHEDULE=3` (+9.83% confirmed) | 1.17 Gkeys/s | — | [RIPEMD-160 tables](docs/ripemd-const-experiments-2026-11-23.md) |
+| PTX field add/sub + compact reduction | `KRACKPOT_ADD_PTX=ON`, `KRACKPOT_REDUCE_COMPACT=ON` (+10.82% confirmed) | 1.25 Gkeys/s | — | [PTX field](docs/field-ptx-experiments-2026-11-23.md) |
+| PTX symmetric squaring | `KRACKPOT_SQUARE_PTX=3` (+3.03% confirmed) | 1.30–1.40 Gkeys/s | — | [PTX square](docs/square-ptx-experiments-2026-11-23.md) |
+| **Bernstein-Yang `safegcd` (promoted)** | `KRACKPOT_INV_SAFEGCD=ON` (+3.21% raw / +5.57% clk-norm confirmed) | **1.40–1.46 Gkeys/s** | **3,182.7** | [`int32-opt`](docs/int32-opt-experiments-2026-11-24.md), [Nsight profile](docs/safegcd-profile-2026-11-25.md) |
+
+Hardware counters on the promoted `safegcd` build confirm `0/0` register spills, `< 2%` memory/control instructions, `78.51%` ALU pipe saturation (`2.04` IPC), and `89.5–90.0 W` steady-state TDP saturation. Optional FMA-pipe offload (`-DKRACKPOT_HASH_FMA=2`, default `0`) delivered **+5.54% clock-normalized IPC** (`keys/MHz`) in [FMA-offload experiments](docs/fma-offload-experiments-2026-11-25.md), though the 90 W laptop TDP cap reduced boost clocks enough to net −2.43% raw throughput; higher-TDP desktop GPUs can opt in via `-DKRACKPOT_HASH_FMA=2`.
 
 ## Build and run
 
-Requires Linux, CMake, the CUDA toolkit, and a compatible NVIDIA GPU. The default build targets compute capability 8.9 (RTX 40 series); set `CUDA_ARCH` when building for another GPU.
+Requires Linux, CMake, the CUDA toolkit, and a compatible NVIDIA GPU. The default preset targets compute capability 8.9 (RTX 40 series); override `CMAKE_CUDA_ARCHITECTURES` (or `CUDA_ARCH` for `build.sh`) for another GPU.
 
 ```sh
+# Optimized SM 8.9 production build (promoted safegcd configuration)
+cmake --fresh --preset production-sm89
+cmake --build build-reg96 --parallel
+
+# Or standard build
 ./build.sh
-./build/krackpot_native --selftest
+
+# Self-test and launch
+./build-reg96/krackpot_native --selftest
 ./run-krackpot.sh
 ```
 
-The launcher searches Puzzle #71 in **shuffled 2^32-key chunks**, skipping the fixed local snapshot of third-party reported coverage. At about 800 Mkeys/s a chunk takes roughly five seconds before the search moves elsewhere. The saved seed produces a repeatable order without replacement. It keeps its checkpoint and any solution under `runs/puzzle71-p71site-2026-11-02-8ebccd1d38e1/` and resumes automatically. Use `./run-krackpot.sh --sequential` for ascending order; both modes retain each other's completed work. Use `./run-krackpot.sh --plan` to inspect the policy without GPU work. It prefers the 96-register build when available, otherwise uses the standard 64-register build. The optimized build uses four batches per thread, a separate device hash function, fused + compact PTX modular reduction (`KRACKPOT_REDUCE_FUSED=ON`, `KRACKPOT_REDUCE_COMPACT=ON`), PTX column multiplication (`KRACKPOT_MUL_PTX=3`), PTX symmetric column squaring (`KRACKPOT_SQUARE_PTX=3`), PTX carry-chain field add/sub (`KRACKPOT_ADD_PTX=ON`), and `constexpr` interleaved RIPEMD-160 tables (`KRACKPOT_RIPEMD_SCHEDULE=3`). The PTX symmetric-squaring promotion measured an additional 3.03% median paired gain over the `field-ptx` build (reaching up to 1.30 billion keys/s in short controlled trials); see the [PTX symmetric squaring](docs/square-ptx-experiments-2026-11-23.md), [PTX field add/sub and compact reduction](docs/field-ptx-experiments-2026-11-23.md), [`constexpr` RIPEMD-160](docs/ripemd-const-experiments-2026-11-23.md), and [PTX multiply](docs/multiplication-ptx-experiments-2026-11-15.md) reports. `./run-krackpot.sh --registers 64` selects the baseline explicitly; both builds share the same checkpoint. For the optimized SM89 build, run `cmake --fresh --preset production-sm89` followed by `cmake --build build-reg96 -j2`.
+The launcher searches Puzzle #71 in **shuffled $2^{32}$-key chunks**, skipping the fixed local snapshot of third-party reported coverage (`config/coverage/p71site-2026-11-02/`). At ~1.40 Gkeys/s a $2^{32}$-key chunk takes roughly three seconds before moving to the next permuted chunk. The saved seed produces a repeatable bijective permutation without replacement. Live state is stored under `runs/puzzle71-p71site-2026-11-02-8ebccd1d38e1/` (gitignored) and resumes automatically.
 
-Run `./build/krackpot_native` directly for the complete range without exclusions; its state stays in your current directory. Progress is displayed in the terminal; press Ctrl+C to stop and save. `--device N` selects a GPU. Use `--selftest-cpu` for CPU tests only. The full self-test runs synthetic GPU matches. The earlier display freeze remains unexplained; GPU commands are explicitly invoked.
+- `./run-krackpot.sh --plan` — validate policy and print status without GPU work.
+- `./run-krackpot.sh --sequential` — ascending order; sequential and shuffled modes retain each other's completed work.
+- `./run-krackpot.sh --registers 64` — select the standard 64-register build; both builds share the same checkpoint.
+- `./build-reg96/krackpot_native` — run directly over the full range without exclusions (state stays in the current working directory; `--device N` selects a GPU, `--selftest-cpu` runs CPU-only self-tests).
+
+## Included searched coverage & checkpoint snapshot
+
+This repository includes the verified work searched locally during development (**`36,321,458,840,192` keys** / `~36.32 trillion` keys, 0.00000308% of Puzzle #71, zero private keys):
+
+- **Tool-readable exclusion list:** [config/coverage/local-searched-2026-11-25/excluded.txt](config/coverage/local-searched-2026-11-25/excluded.txt) (`8,416` sorted, merged inclusive hexadecimal `[start end]` intervals, verified 1:1 against `schedule_count_tested()`). Any solver (including `krackpot_native --exclude ...`) can skip these ranges directly. See [metadata.json](config/coverage/local-searched-2026-11-25/metadata.json) for checksums and provenance.
+- **Read-only V3 checkpoint snapshot:** [checkpoints/puzzle71-v3-2026-11-25.dat](checkpoints/puzzle71-v3-2026-11-25.dat) (`304` bytes). Copy it to a working path and pass `--progress` (with `--exclude config/coverage/p71site-2026-11-02/excluded.txt --shuffle`) to continue directly from that cursor.
 
 ## Code map
 
 1. [The launcher](tools/run_krackpot.py) selects the executable, validates the local exclusion snapshot, and imports compatible full-range progress. [CLI setup](src/main.c) validates the search options.
 2. [The scheduler](src/schedule.c) combines saved progress, the [chunk permutation](src/chunk_order.c), and [coverage intervals](src/coverage.c) to select the next eligible span. A shuffled chunk chooses the region to visit; a dispatch is one GPU launch covering a slice of that region.
-3. [The coordinator](src/coordinator.c) chooses the launch geometry and advances the cursor only after successful dispatch validation. The [CUDA kernel](src/search_kernel.cu) computes points and compares their compressed-key hashes. The coordinator verifies hits using independent CPU code.
-4. [Progress storage](src/progress.c) locks and atomically saves the cursor. [Tests](tests/) check arithmetic, exact boundaries, and checkpoint behavior. [Experiment tools](tools/optimization_suite.py) use isolated builds and temporary run state.
+3. [The coordinator](src/coordinator.c) chooses the launch geometry and advances the cursor only after successful dispatch validation. The [CUDA kernel](src/search_kernel.cu) computes points (with `safegcd` batch inversion in [uint256_device.h](include/uint256_device.h) and PTX field arithmetic) and compares compressed-key hashes ([sha256.h](include/sha256.h), [ripemd160.h](include/ripemd160.h)). Hits are independently re-verified on CPU.
+4. [Progress storage](src/progress.c) locks and atomically saves the cursor. [Tests](tests/) check arithmetic, exact boundaries, and checkpoint behavior. [Experiment tools](tools/optimization_suite.py) use isolated builds, AC power checks, and thermal guards.
 
 ## Progress and interruption
 
-The direct binary defaults to ascending order. Use the launcher for the shared shuffled search. Advanced standalone uses of `--shuffle` should select a separate `--progress FILE`; a standalone shuffled history cannot be merged automatically into the launcher as a contiguous full-range prefix. After a successful dispatch with no hit, the coordinator advances the cursor by the number of tested keys. It validates reported hits before deciding whether to stop. It periodically saves `search-progress.dat` in the working directory and saves again on a graceful stop. The file is written via a temporary file and atomic rename; `search-progress.dat.lock` prevents simultaneous processes using the same progress file. A corrupt or incompatible progress file causes an error instead of silently resetting the search. Keep the progress file when restarting or moving the search.
-
-Shuffled mode upgrades existing V1/V2 progress to V3 on first use, preserving the processed sequential prefix. V3 stores the seed, chunk position and partial-chunk offset as well as that prefix; it remains small instead of storing a bitmap of the entire range. Sequential mode consults the same history to avoid completed shuffled work. Changing order or register builds does not create a fresh search. Older binaries cannot read V3; keep using these updated builds. Shuffling spreads attempts across the interval, without improving the probability per distinct key tested.
-
-Before searching, the launcher automatically carries saved work from the repository-root `search-progress.dat` into its policy-bound checkpoint. It accepts only a valid sequential no-exclusion source with matching bounds, locks both files, leaves the source unchanged, and never moves the launcher backward or clears its shuffled history. Run `./run-krackpot.sh --prepare-progress` to perform this import without GPU work. Skipped third-party claims cannot be imported back into the full-range cursor as if you had checked those keys yourself.
-
-A sudden power loss, process kill, or device error can cause keys since the last saved cursor to be tested again. This prevents skipping work whose completion was not saved. A graceful Ctrl+C allows a successful in-flight dispatch with no hit to be committed before saving. The periodic save is checked between dispatches, approximately every 10 seconds, so a slow dispatch can lengthen the interval. The lock covers only processes using the same progress file: different working directories or computers start at the same range and can overlap. Existing `calibration.bin` files only tune dispatch size and do not contain search progress; previous randomly sampled work cannot be recovered or excluded.
-
-Startup prints `Tried in previous sessions` once, excluding the current session. That count reconstructs the union of sequential and shuffled completed work, excluding untested pool claims. The launcher includes genuine full-range source work even where it overlaps those claims. The live line shows only the current session count, speed and compact key, updating in place within the terminal width. Redirected output logs progress at most once every five seconds. Shutdown prints the session count. Independent progress files not supplied to the launcher are not counted. No checkpoint format change is needed. Offline searching removes the website's payout transaction, but the odds and runtime remain extremely unfavorable.
-
-If a candidate matches, the program independently verifies it on the CPU, prints its private key and WIF, and writes them in plaintext to `solution.txt` in the working directory. Protect terminal logs, backups, and this file accordingly. There is no automated payout or transaction submission.
+- After a successful dispatch with no hit, the coordinator advances the cursor by the exact tested count and saves atomically via temp file + rename (`search-progress.dat.lock` prevents concurrent writers). Corrupt or incompatible progress files fail loudly instead of silently resetting.
+- Shuffled mode upgrades existing V1/V2 progress to V3 while preserving the sequential prefix; sequential mode respects completed shuffled chunks.
+- Before searching, the launcher automatically imports a valid root `search-progress.dat` sequential prefix without modifying the source (`./run-krackpot.sh --prepare-progress`).
+- If a candidate matches, the solver verifies it independently on CPU, prints its private key and WIF, and writes them in plaintext to `solution.txt` in the working directory. Protect terminal logs, backups, and `solution.txt` accordingly.
 
 ## Tests
 
 ```sh
-ctest --test-dir build --output-on-failure
+ctest --test-dir build-reg96 --output-on-failure
 python3 tests/test_gpu_resume.py build-reg96/krackpot_native --allow-gpu --all-orders
 ```
 
-The second test explicitly runs GPU work and requires a working GPU with other CUDA searches stopped. It runs four 4-second searches in isolated temporary directories, checking stop/resume and exact committed work counts for sequential and shuffled order. `--selftest` additionally exercises known CPU vectors and synthetic GPU matches. CTest runs only CPU tests, including exhaustive small-range shuffled traversal, exclusion, checkpoint-integrity and mode-switch properties.
+CTest runs 20 CPU-only test suites (arithmetic oracles, hash variants, exhaustive small-range shuffled traversal, exclusion, crash/checkpoint integrity, thermal guard, and profiling/suite tooling). `test_gpu_resume.py` explicitly runs GPU stop/resume checks in isolated temporary directories.
 
 ## RCKangaroo fork
 
-The separate Puzzle #140 solver is preserved in the [standalone RCKangaroo fork](https://github.com/Deniz1923/RCKangaroo/tree/0233be4116b3a0bea8b095e58f7c7a69ab321562). That fork includes the Linux build, full GPU walk and distinguished-point checkpoints, workload controls, and independent tests. Kangaroo requires the target public key, so it cannot take over this project's address-only Puzzle #71 search.
+The separate Puzzle #140 solver is preserved in the [standalone RCKangaroo fork](https://github.com/Deniz1923/RCKangaroo/tree/0233be4116b3a0bea8b095e58f7c7a69ab321562). Pollard's Kangaroo requires an exposed public key and therefore does not apply to address-only Puzzle #71.
 
-The original unfinished experiment remains in this repository's Git history at `a7e2ce2:archive/`. Its success messages were unreliable, and its old work files held no resumable progress.
+## Documentation & research reports
 
-## Puzzle #71 range controls and tuning
+- [Optimization roadmap](docs/optimization-roadmap.md) — complete log of all 31 tested/evaluated ideas and their verdicts.
+- [Nsight Compute hardware profile (`safegcd`, 2026-11-25)](docs/safegcd-profile-2026-11-25.md) — SM 8.9 pipe utilization, warp stalls, and dynamic instruction breakdown.
+- [FMA-pipe offload experiments (`#31`, 2026-11-25)](docs/fma-offload-experiments-2026-11-25.md) — dual-pipe IPC (+5.54% keys/MHz) vs the 90 W laptop TDP wall.
+- [Cryptanalysis audit of solved Puzzle keys (`#1–#130`, 2026-11-25)](docs/cryptanalysis-audit-2026-11-25.md) — statistical, bit-bias, hash-chain, LLL lattice, 2015 PRNG, and BIP-32/Electrum sweeps.
+- [Bernstein-Yang `safegcd` & `int32-opt` report](docs/int32-opt-experiments-2026-11-24.md) and [`safegcd-opt` follow-up](docs/safegcd-opt-experiments-2026-11-24.md).
+- Earlier optimization reports: [kernel-opt](docs/kernel-opt-experiments-2026-11-24.md), [geometry-ptx](docs/geometry-ptx-experiments-2026-11-24.md), [hash-opt](docs/hash-opt-experiments-2026-11-23.md), [square-ptx](docs/square-ptx-experiments-2026-11-23.md), [field-ptx](docs/field-ptx-experiments-2026-11-23.md), [ripemd-const](docs/ripemd-const-experiments-2026-11-23.md), [split-kernels](docs/split-kernel-experiments-2026-11-23.md), [mul-ptx](docs/multiplication-ptx-experiments-2026-11-15.md), [arithmetic log](docs/arithmetic-experiments.md).
+- Operations & verification guides: [offline ranges & tuning](docs/krackpot-native-ranges.md), [kernel profiling](docs/kernel-profiling.md), [prepared optimization suite](docs/optimization-suite.md), [checkpoint audit](docs/checkpoint-audit.md).
 
-The brute-force solver supports local `--exclude FILE`, inclusive `--range-start`/`--range-end`, and separate `--progress FILE` cursors. `--plan` validates these without GPU work. The launcher uses a fixed snapshot of 2,793 chunks reported cleared by p71.site: **0.00416189%** of the interval. This is separate from another pool's roughly 1% claim, whose public range IDs are masked. These reports cannot prove a key has been searched. Nothing is downloaded while searching.
+## License
 
-See [offline ranges and tuning](docs/krackpot-native-ranges.md) for provenance, coverage trust limits, checkpoint compatibility and the repeated register-build benchmark.
-
-See [kernel profiling](docs/kernel-profiling.md) for the bounded Nsight Compute run and the administrator counter permission requirement.
-
-The [prepared optimization suite](docs/optimization-suite.md) builds candidates on CPU and compares them later on AC power: `./run-optimization-tests.sh`.
-
-The [checkpoint audit](docs/checkpoint-audit.md) records CPU crash/recovery tests and fixes for graceful-stop commits and checkpoint aliases.
-
-The [optimization roadmap](docs/optimization-roadmap.md) preserves the full next-experiment shortlist; see the [current PTX hardware profile](docs/arithmetic-experiments.md#hardware-counters-for-the-ptx-production-build) for the measured bottlenecks.
-
-The [arithmetic experiment log](docs/arithmetic-experiments.md) records fused reduction, the later reduction variants, and inversion and dispatch alignment results. The suite guide lists the available batches.
+[MIT](LICENSE)
